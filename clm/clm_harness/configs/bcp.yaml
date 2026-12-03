@@ -5,7 +5,7 @@ env:
   CLM_EDIT_GATE: shrink          # differs from the default (fit): an edit must shrink the context
 
 agent_kwargs:
-  max_steps: 500                 # task-step budget; 100, 500 and 2000 were all used
+  max_steps: 100                 # task-step budget of the main results; 500 and 2000 were also used
   max_tokens: 4096
   temperature: 0.7
   top_p: 0.95

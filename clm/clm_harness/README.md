@@ -91,7 +91,7 @@ for the other environment variables.
 
 | config | used for | notable settings |
 |---|---|---|
-| `configs/bcp.yaml` | BrowseComp-Plus (deep research) | 28672-token budget, 500 task steps (100 and 2000 were also used), 60k-char observations, persistent 90% nudge, 6 rollback retries, shrink edit gate |
+| `configs/bcp.yaml` | BrowseComp-Plus (deep research) | 28672-token budget, 100 task steps (500 and 2000 were also used), 60k-char observations, persistent 90% nudge, 6 rollback retries, shrink edit gate |
 | `configs/edgebench.yaml` | EdgeBench (long-horizon improvement) | 32000-token budget, no step limit in practice, no finish command (`finish_policy: open_ended`), no persistent nudge, 50 retries, hourly checkpoints, EdgeBench finalize message |
 
 A config is a YAML file with `agent_kwargs` (passed as `--agent-kwarg`) and `env` (exported
