@@ -64,10 +64,10 @@ After `pip install -e .`, the `clm-harbor` command is the Harbor CLI with CLM av
 clm-harbor run -p path/to/task -a clm-minimal -m openai/qwen36-27b \
   --agent-kwarg api_base=http://localhost:8000/v1
 clm-harbor trial start -p path/to/task -e docker -a clm-minimal -m openai/qwen36-27b \
-  --agent-kwarg api_base=http://localhost:8000/v1 --clm-config bcp
+  --agent-kwarg api_base=http://localhost:8000/v1 --clm-config tblite
 ```
 
-- `--clm-config bcp|edgebench|<path.yaml>` expands a config into `--agent-kwarg` flags;
+- `--clm-config bcp|edgebench|tb21|tblite|<path.yaml>` expands a config into `--agent-kwarg` flags;
   explicit `--agent-kwarg` values take precedence.
 - Unless given, `context_budget_tokens=32000` and `cost_metric=usd` are added.
 - With plain `harbor`, the same agent is `-a clm_harness.clm_agent.harness:ClmAgent`.
@@ -81,9 +81,11 @@ of the configs in [`configs/`](configs/) into `--agent-kwarg` flags:
 export API_BASE=http://localhost:8000/v1   # OpenAI-compatible endpoint
 export MODEL=openai/qwen36-27b             # litellm model name (openai/<served name>)
 clm/examples/run_harbor.sh path/to/task              # class defaults, 32000-token budget
+clm/examples/run_harbor.sh path/to/task tblite       # TBLite settings
+clm/examples/run_harbor.sh path/to/task tb21         # Terminal-Bench 2.1 settings
 clm/examples/run_harbor.sh path/to/task bcp          # BrowseComp-Plus settings
 clm/examples/run_harbor.sh path/to/task edgebench    # EdgeBench settings
-HARBOR_ENV=singularity clm/examples/run_harbor.sh path/to/task bcp --trial-name t1
+HARBOR_ENV=singularity clm/examples/run_harbor.sh path/to/task tblite --trial-name t1
 ```
 
 Arguments after the config are passed to `harbor trial start`. See the header of the script
@@ -93,9 +95,15 @@ for the other environment variables.
 |---|---|---|
 | `configs/bcp.yaml` | BrowseComp-Plus (deep research) | 28672-token budget, 100 task steps (500 and 2000 were also used), 60k-char observations, persistent 90% nudge, 6 rollback retries, shrink edit gate |
 | `configs/edgebench.yaml` | EdgeBench (long-horizon improvement) | 32000-token budget, no step limit in practice, no finish command (`finish_policy: open_ended`), no persistent nudge, 50 retries, hourly checkpoints, EdgeBench finalize message |
+| `configs/tb21.yaml` | Terminal-Bench 2.1 (terminal coding tasks) | 32000-token budget, 64 task steps, 4096 new tokens per step, 180 s command timeout, no rollback retry, no persistent nudge, `top_p` and chat-template options not sent |
+| `configs/tblite.yaml` | TBLite (terminal coding tasks) | as `tb21.yaml`, with 2048 new tokens per step |
 
 A config is a YAML file with `agent_kwargs` (passed as `--agent-kwarg`) and `env` (exported
 before Harbor starts).
+
+The Terminal-Bench 2.1 and TBLite runs also pass `--agent-timeout-multiplier 4.0` to Harbor,
+with one attempt per task (`--n-attempts 1` with `clm-harbor run`). Their settings differ
+from the class defaults below, so pass the config to use them.
 
 ### Key settings
 

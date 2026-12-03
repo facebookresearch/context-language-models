@@ -12,7 +12,7 @@ agent_kwargs:
   command_timeout: 120
   persistent_bash: true
   observation_max_chars: 60000   # search results and documents arrive whole
-  context_budget_tokens: 28672   # 32768-token window minus max_tokens
+  context_budget_tokens: 28672   # prompt tokens
   context_budget_reserve_tokens: 2048
   nudge_ratios: "0.25,0.5,0.75"
   persistent_nudge_ratio: 0.9

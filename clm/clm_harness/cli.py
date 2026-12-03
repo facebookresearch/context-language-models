@@ -9,7 +9,7 @@
 Every argument is passed to Harbor unchanged, except:
 
 * ``-a clm-minimal`` / ``--agent clm-minimal`` selects ``ClmAgent``;
-* ``--clm-config <bcp|edgebench|path.yaml>`` expands a config into ``--agent-kwarg``
+* ``--clm-config <bcp|edgebench|tb21|tblite|path.yaml>`` expands a config into ``--agent-kwarg``
   flags and exports its ``env`` entries;
 * when the CLM agent is selected, ``context_budget_tokens=32000`` and
   ``cost_metric=usd`` are added unless given.

@@ -10,7 +10,7 @@
 #   API_BASE=http://localhost:8000/v1 clm/examples/run_harbor.sh <task_dir> [config] [extra harbor args...]
 #
 #   task_dir   a Harbor task (task.toml, instruction.md, environment/, tests/)
-#   config     bcp | edgebench | path to a config YAML (default: none, class defaults)
+#   config     bcp | edgebench | tb21 | tblite | path to a config YAML (default: none, class defaults)
 #
 # Environment:
 #   API_BASE    OpenAI-compatible endpoint (required)
@@ -39,7 +39,7 @@ HARBOR=${HARBOR:-harbor}
 
 case "$CONFIG" in
   "") CFG_FILE="" ;;
-  bcp|edgebench) CFG_FILE="$REPO/clm/clm_harness/configs/$CONFIG.yaml" ;;
+  bcp|edgebench|tb21|tblite) CFG_FILE="$REPO/clm/clm_harness/configs/$CONFIG.yaml" ;;
   *) CFG_FILE="$CONFIG" ;;
 esac
 
