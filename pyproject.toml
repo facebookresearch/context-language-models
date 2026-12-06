@@ -26,6 +26,8 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["clm"]
 include = ["clm_harness*", "clm_icl*", "clm_contextbench*"]
+# deep_research_tools holds scripts run from the repository checkout, not an importable package.
+exclude = ["clm_harness.deep_research_tools*"]
 
 [tool.setuptools.package-data]
 "clm_harness" = ["configs/*.yaml"]

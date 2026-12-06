@@ -1,20 +1,21 @@
-# clm_bcp
+# BrowseComp-Plus
 
 CLM on [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) (BCP): 830 deep-research
 questions answered from a fixed corpus of 100,195 web documents. The runner gives the unmodified
-`ClmAgent` from [`clm_harness`](../clm_harness/) one `bash` tool; the corpus is reached through
-two shell commands, `bcp_search` and `bcp_get_document`. No container runtime is needed: each
-question runs in its own working directory on the local machine.
+`ClmAgent` from [`clm_harness`](../../) one `bash` tool; the corpus is reached through
+two shell commands, `bcp_search` and `bcp_get_document`, the zero-shot search tools in
+[`../acm/`](../acm/) (see [`deep_research_tools`](../README.md)). No container runtime is needed:
+each question runs in its own working directory on the local machine.
 
 | file | role |
 |---|---|
 | `prepare_data.py` | downloads the questions (and decrypts them), the corpus and the prebuilt Qwen3-Embedding-8B index from Hugging Face |
-| `search_server.py` | the retrieval service: Qwen3-Embedding-8B query encoder, exact inner-product FAISS index, `POST /search` and `POST /doc` |
+| `../search_server.py` | the retrieval service: Qwen3-Embedding-8B query encoder, exact inner-product FAISS index, `POST /search` and `POST /doc` |
 | `run_bcp.sh` | launch script: checks the model server, starts the search service, runs the runner processes |
 | `run_bcp_clm.py` | runner: one `ClmAgent` episode per question; the agent settings are `PAPER_AGENT_KWARGS` at its top |
 | `bcp_brief.py` | the task brief (the instruction the model sees) and answer extraction |
-| `bcp_retrieval.py` | turns search results into what the agent sees (previews, document cap) |
-| `bin/bcp_search`, `bin/bcp_get_document` | the two commands the agent calls |
+| `../acm/bcp_retrieval.py` | turns search results into what the agent sees (previews, document cap) |
+| `../acm/bin/bcp_search`, `../acm/bin/bcp_get_document` | the two commands the agent calls |
 | `local_env.py` | runs the agent's commands with `bash` in the question's working directory |
 | `grade_bcp.py` | grades the answers with an LLM judge |
 
@@ -32,7 +33,7 @@ pip install -e ".[hf]" requests huggingface_hub pyarrow
 pip install faiss-cpu sentence-transformers torch pyarrow numpy
 
 # Questions, corpus and index (about 3.4 GB)
-python clm/clm_bcp/prepare_data.py --out bcp_data
+python clm/clm_harness/deep_research_tools/browsecomp_plus/prepare_data.py --out bcp_data
 ```
 
 `prepare_data.py` reads only the question, answer and id columns of `Tevatron/browsecomp-plus`
@@ -57,17 +58,17 @@ No reasoning parser is set, so the model's thinking stays in the message content
 `--mem-fraction-static 0.75` leaves room on the same GPU for the search service's query encoder
 (about 16 GB).
 
-**2. Run the questions.** `run_bcp.sh` starts `search_server.py` on 127.0.0.1, waits until it is
+**2. Run the questions.** `run_bcp.sh` starts `../search_server.py` on 127.0.0.1, waits until it is
 ready, runs one runner process per shard and stops the service at the end:
 
 ```bash
 API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm NUM_SHARDS=6 \
-  clm/clm_bcp/run_bcp.sh
+  clm/clm_harness/deep_research_tools/browsecomp_plus/run_bcp.sh
 ```
 
 Each runner process works on one question at a time. Finished questions are skipped, so
-rerunning the same command resumes a run. `clm/clm_bcp/run_bcp.sh --help` lists all variables;
-the main ones:
+rerunning the same command resumes a run. `run_bcp.sh --help` lists all variables; the main
+ones:
 
 | variable | default | |
 |---|---|---|
@@ -96,7 +97,7 @@ vllm serve Qwen/Qwen3.5-27B --served-model-name qwen35-27b-judge --host 127.0.0.
 **4. Grade:**
 
 ```bash
-python clm/clm_bcp/grade_bcp.py --results runs/bcp_clm/results/strict \
+python clm/clm_harness/deep_research_tools/browsecomp_plus/grade_bcp.py --results runs/bcp_clm/results/strict \
   --questions bcp_data/questions.json --judge-endpoint http://127.0.0.1:8001/v1 \
   --judge-model qwen35-27b-judge --out runs/bcp_clm/eval
 ```
@@ -132,7 +133,7 @@ an hour on one GPU. A question takes 8 minutes on average (at most about 50 minu
 | command timeout | 120 s |
 | attempts | 1 per question |
 
-These are the values of [`configs/bcp.yaml`](../clm_harness/configs/bcp.yaml);
+These are the values of [`configs/bcp.yaml`](../../configs/bcp.yaml);
 `clm/tests/test_bcp.py` checks that the two agree.
 
 **Search tools.** `bcp_search "<query>"` returns the top 10 documents as

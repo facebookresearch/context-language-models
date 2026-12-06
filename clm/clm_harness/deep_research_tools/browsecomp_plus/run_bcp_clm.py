@@ -15,8 +15,8 @@ Inputs:
   --endpoint      OpenAI-compatible base URL of the served model (".../v1")
   --model         model id as served, with the litellm provider prefix
                   (e.g. "openai/<served-id>")
-  --search-url    BrowseComp-Plus search service (search_server.py; contract in
-                  bcp_retrieval.py)
+  --search-url    BrowseComp-Plus search service (../search_server.py; contract in
+                  ../acm/bcp_retrieval.py)
   --questions     JSON list of {"id", "question", "answer"} (830 questions,
                   written by prepare_data.py)
   --out           output directory
@@ -52,7 +52,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+TOOLS = HERE.parent / "acm"  # bcp_retrieval.py and the bcp_search / bcp_get_document commands
 sys.path.insert(0, str(HERE))
+sys.path.insert(1, str(TOOLS))
 
 from bcp_brief import SUBMIT_MARKER, build_brief, extract_final_answer, finalize_message  # noqa: E402
 
@@ -157,7 +159,7 @@ def episode_paths(work_root: Path, qid: str) -> tuple[Path, Path, str]:
 def bash_env(ep_root: Path, work: Path, tool_url: str) -> dict[str, str]:
     return {
         "BCP_TOOL_URL": tool_url,
-        "PATH": f"{HERE / 'bin'}:{Path(sys.executable).parent}:" + os.environ.get("PATH", ""),
+        "PATH": f"{TOOLS / 'bin'}:{Path(sys.executable).parent}:" + os.environ.get("PATH", ""),
         "HOME": str(ep_root),
         "TMPDIR": str(work),
         "PYTHONPATH": "",

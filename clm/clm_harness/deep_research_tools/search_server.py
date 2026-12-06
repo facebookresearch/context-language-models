@@ -20,7 +20,7 @@ L2-normalised and added to an exact inner-product index (``faiss.IndexFlatIP``),
 so the score is the cosine similarity. The query is encoded with
 ``SentenceTransformer(Qwen3-Embedding-8B)`` in float16 with the model's ``query``
 prompt and normalised. ``/doc`` returns the first ``--doc-max-chars`` (30,000)
-characters of a document; ``bcp_retrieval.py`` then cuts the text the agent sees
+characters of a document; ``acm/bcp_retrieval.py`` then cuts the text the agent sees
 to 8,192 tokens.
 
   python search_server.py --data-dir bcp_data --host 127.0.0.1 --port 8809
@@ -195,7 +195,7 @@ def make_handler(r: Retriever):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--data-dir", default="bcp_data",
-                    help="directory written by prepare_data.py (corpus/ and indexes/)")
+                    help="directory written by browsecomp_plus/prepare_data.py (corpus/ and indexes/)")
     ap.add_argument("--corpus-dir", default="", help="default: <data-dir>/corpus")
     ap.add_argument("--index-glob", default="",
                     help="default: <data-dir>/indexes/qwen3-embedding-8b/*.pkl")

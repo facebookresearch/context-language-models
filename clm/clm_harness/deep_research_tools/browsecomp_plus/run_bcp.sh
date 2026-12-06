@@ -7,9 +7,10 @@
 
 # Run ClmAgent on BrowseComp-Plus: one episode per question, PROCS runner processes in parallel.
 #
-#   API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm clm/clm_bcp/run_bcp.sh
+#   API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm \
+#     clm/clm_harness/deep_research_tools/browsecomp_plus/run_bcp.sh
 #
-# Unless BCP_SEARCH_URL is set, the script starts search_server.py on 127.0.0.1 first and
+# Unless BCP_SEARCH_URL is set, the script starts ../search_server.py on 127.0.0.1 first and
 # stops it at the end. Finished questions are skipped, so rerunning resumes a run.
 # Grade afterwards with grade_bcp.py (see README.md).
 #
@@ -31,7 +32,7 @@
 #   SEARCH_TIMEOUT  seconds to wait for the search service [1800]
 set -uo pipefail
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then sed -n '8,31p' "$0"; exit 0; fi
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then sed -n '8,32p' "$0"; exit 0; fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 : "${API_BASE:?set API_BASE to the model server, e.g. http://127.0.0.1:30000/v1}"
@@ -81,7 +82,7 @@ done
 if [[ -z "$BCP_SEARCH_URL" ]]; then
   SEARCH_LOG="$OUT/logs/search_server-shard$FIRST_SHARD.log"   # one per invocation sharing OUT
   URL_FILE="$OUT/logs/search-shard$FIRST_SHARD.url"; rm -f "$URL_FILE"
-  OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} "$SEARCH_PYTHON" "$HERE/search_server.py" --data-dir "$DATA_DIR" \
+  OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} "$SEARCH_PYTHON" "$HERE/../search_server.py" --data-dir "$DATA_DIR" \
     --embed-model "$EMBED_MODEL" --host 127.0.0.1 --port 0 --url-file "$URL_FILE" \
     > "$SEARCH_LOG" 2>&1 &
   SEARCH_PID=$!

@@ -87,7 +87,7 @@ clm-harbor run -p <harbor-task> -a clm-minimal -m openai/<model> \
 | [`clm/clm_icl`](clm/clm_icl/) | In-context learning for CLMs |
 | [`clm/clm_rl`](clm/clm_rl/) | Reinforcement learning for CLMs |
 | [`clm/clm_contextbench`](clm/clm_contextbench/) | CLMs on ContextBench |
-| [`clm/clm_bcp`](clm/clm_bcp/) | CLMs on BrowseComp-Plus: search service, runner, grader |
+| [`clm/clm_harness/deep_research_tools`](clm/clm_harness/deep_research_tools/) | Search tools for deep research and the BrowseComp-Plus reproduction: retrieval service, runner, grader |
 | [`suffix_cache_reuse`](suffix_cache_reuse/) | Suffix Cache Reuse for CLM efficient serving: overview and results |
 | [`suffix_cache_reuse/sglang`](suffix_cache_reuse/sglang/) | Suffix Cache Reuse for SGLang |
 | [`suffix_cache_reuse/vllm`](suffix_cache_reuse/vllm/) | Suffix Cache Reuse for vLLM |
@@ -107,27 +107,32 @@ harbor jobs start --repo RulinShao/ContextBench -d contextbench \
 
 ## Reproducing the BrowseComp-Plus results
 
-[`clm/clm_bcp`](clm/clm_bcp/) runs `ClmAgent` on the 830 BrowseComp-Plus questions with
+[`clm/clm_harness/deep_research_tools/browsecomp_plus`](clm/clm_harness/deep_research_tools/browsecomp_plus/) runs `ClmAgent` on the 830 BrowseComp-Plus questions with
 Qwen3.6-27B, the settings of [`configs/bcp.yaml`](clm/clm_harness/configs/bcp.yaml) (100 task
-steps, 28,672-token context budget) and a Qwen3.5-27B judge. See its
-[README](clm/clm_bcp/README.md) for details.
+steps, 28,672-token context budget) and a Qwen3.5-27B judge. The agent searches the corpus with
+the zero-shot search tools in [`acm/`](clm/clm_harness/deep_research_tools/acm/), served by the
+shared retrieval service; the [`deep_research_tools` README](clm/clm_harness/deep_research_tools/README.md)
+describes both search-tool sets. See the
+[BrowseComp-Plus README](clm/clm_harness/deep_research_tools/browsecomp_plus/README.md) for details.
 
 ```bash
 pip install -e ".[hf]" requests huggingface_hub pyarrow
 pip install faiss-cpu sentence-transformers torch    # search service
-python clm/clm_bcp/prepare_data.py --out bcp_data    # questions, corpus, prebuilt index
+python clm/clm_harness/deep_research_tools/browsecomp_plus/prepare_data.py --out bcp_data    # questions, corpus, prebuilt index
 
 # 1. serve the model
 python -m sglang.launch_server --model-path Qwen/Qwen3.6-27B --served-model-name qwen36-27b \
   --host 127.0.0.1 --port 30000 --tp-size 1 --mem-fraction-static 0.75 \
   --context-length 65536 --chunked-prefill-size 512 --tool-call-parser qwen3_coder
 # 2. start the search service and run the questions
-API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm NUM_SHARDS=6 clm/clm_bcp/run_bcp.sh
+API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm NUM_SHARDS=6 \
+  clm/clm_harness/deep_research_tools/browsecomp_plus/run_bcp.sh
 # 3. serve the judge (after the run)
 vllm serve Qwen/Qwen3.5-27B --served-model-name qwen35-27b-judge --host 127.0.0.1 --port 8001 \
   --max-model-len 65536 --language-model-only --enable-prefix-caching
 # 4. grade
-python clm/clm_bcp/grade_bcp.py --results runs/bcp_clm/results/strict --questions bcp_data/questions.json \
+python clm/clm_harness/deep_research_tools/browsecomp_plus/grade_bcp.py --results runs/bcp_clm/results/strict \
+  --questions bcp_data/questions.json \
   --judge-endpoint http://127.0.0.1:8001/v1 --judge-model qwen35-27b-judge --out runs/bcp_clm/eval
 ```
 

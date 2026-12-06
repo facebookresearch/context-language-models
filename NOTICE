@@ -13,13 +13,16 @@ Third-party attributions
 
 * Agentic Context Management (https://github.com/lixiaochuan2020/agentic-context-management),
   MIT License, Copyright (c) the ACM authors.
-  clm/clm_bcp/bcp_brief.py copies the BrowseComp-Plus prompt strings of its src/prompts.py, and
-  clm/clm_bcp/bcp_retrieval.py follows the format of its BrowseComp-Plus search and document
-  tools (src/runner.py).
+  clm/clm_harness/deep_research_tools/browsecomp_plus/bcp_brief.py copies the BrowseComp-Plus
+  prompt strings of its src/prompts.py, and clm/clm_harness/deep_research_tools/acm/
+  (bcp_retrieval.py and the bcp_search and bcp_get_document commands) follows the format of its
+  BrowseComp-Plus search and document tools (src/runner.py).
 
 * simple-evals (https://github.com/openai/simple-evals), MIT License, Copyright (c) OpenAI.
-  clm/clm_bcp/grade_bcp.py uses the BrowseComp grader template.
+  clm/clm_harness/deep_research_tools/browsecomp_plus/grade_bcp.py uses the BrowseComp grader
+  template.
 
 * BrowseComp-Plus (https://github.com/texttron/BrowseComp-Plus), MIT License.
-  clm/clm_bcp/prepare_data.py decrypts the questions with the procedure of the dataset card of
-  Tevatron/browsecomp-plus. No BrowseComp-Plus data is included in this repository.
+  clm/clm_harness/deep_research_tools/browsecomp_plus/prepare_data.py decrypts the questions with
+  the procedure of the dataset card of Tevatron/browsecomp-plus. No BrowseComp-Plus data is
+  included in this repository.

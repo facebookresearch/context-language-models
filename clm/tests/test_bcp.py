@@ -4,7 +4,8 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Model-free tests for the BrowseComp-Plus runner files (clm/clm_bcp).
+"""Model-free tests for the BrowseComp-Plus runner files
+(clm/clm_harness/deep_research_tools: browsecomp_plus/ and acm/).
 
 From the repository root:
     PYTHONPATH=clm python -m unittest discover -s clm/tests -v
@@ -24,8 +25,9 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BCP_DIR = ROOT / "clm" / "clm_bcp"
-sys.path.insert(0, str(BCP_DIR))
+TOOLS_DIR = ROOT / "clm" / "clm_harness" / "deep_research_tools"
+sys.path.insert(0, str(TOOLS_DIR / "browsecomp_plus"))
+sys.path.insert(1, str(TOOLS_DIR / "acm"))
 
 import bcp_brief  # noqa: E402
 import prepare_data  # noqa: E402
