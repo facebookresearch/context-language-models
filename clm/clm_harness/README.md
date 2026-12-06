@@ -36,6 +36,7 @@ model one `bash` tool and lets it manage its own context by editing a file.
 | [`task_templates/`](task_templates/) | how the task is presented to the model |
 | [`agent_trajectory_format/`](agent_trajectory_format/) | ATIF-CTX, our extension of Harbor's [ATIF](https://docs.harborframework.com/core-concepts/agents/atif) that records intermediate context segments and multi-agent sub-trajectories |
 | [`flops_metrics/`](flops_metrics/) | inference FLOPs with prefix-cache reuse |
+| [`deep_research_tools/`](deep_research_tools/) | search tools for deep research (zero-shot and RL tool sets), the shared retrieval service, and the BrowseComp-Plus reproduction |
 
 ## Outputs
 
