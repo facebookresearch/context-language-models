@@ -87,6 +87,7 @@ clm-harbor run -p <harbor-task> -a clm-minimal -m openai/<model> \
 | [`clm/clm_icl`](clm/clm_icl/) | In-context learning for CLMs |
 | [`clm/clm_rl`](clm/clm_rl/) | Reinforcement learning for CLMs |
 | [`clm/clm_contextbench`](clm/clm_contextbench/) | CLMs on ContextBench |
+| [`clm/clm_bcp`](clm/clm_bcp/) | CLMs on BrowseComp-Plus: search service, runner, grader |
 | [`suffix_cache_reuse`](suffix_cache_reuse/) | Suffix Cache Reuse for CLM efficient serving: overview and results |
 | [`suffix_cache_reuse/sglang`](suffix_cache_reuse/sglang/) | Suffix Cache Reuse for SGLang |
 | [`suffix_cache_reuse/vllm`](suffix_cache_reuse/vllm/) | Suffix Cache Reuse for vLLM |
@@ -103,6 +104,37 @@ Run CLM on all of them with [Harbor](https://github.com/laude-institute/harbor) 
 harbor jobs start --repo RulinShao/ContextBench -d contextbench \
   -a clm_contextbench:ClmStream -m openai/<model> --agent-kwarg api_base=http://localhost:8000/v1
 ```
+
+## Reproducing the BrowseComp-Plus results
+
+[`clm/clm_bcp`](clm/clm_bcp/) runs `ClmAgent` on the 830 BrowseComp-Plus questions with
+Qwen3.6-27B, the settings of [`configs/bcp.yaml`](clm/clm_harness/configs/bcp.yaml) (100 task
+steps, 28,672-token context budget) and a Qwen3.5-27B judge. See its
+[README](clm/clm_bcp/README.md) for details.
+
+```bash
+pip install -e ".[hf]" requests huggingface_hub pyarrow
+pip install faiss-cpu sentence-transformers torch    # search service
+python clm/clm_bcp/prepare_data.py --out bcp_data    # questions, corpus, prebuilt index
+
+# 1. serve the model
+python -m sglang.launch_server --model-path Qwen/Qwen3.6-27B --served-model-name qwen36-27b \
+  --host 127.0.0.1 --port 30000 --tp-size 1 --mem-fraction-static 0.75 \
+  --context-length 65536 --chunked-prefill-size 512 --tool-call-parser qwen3_coder
+# 2. start the search service and run the questions
+API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm NUM_SHARDS=6 clm/clm_bcp/run_bcp.sh
+# 3. serve the judge (after the run)
+vllm serve Qwen/Qwen3.5-27B --served-model-name qwen35-27b-judge --host 127.0.0.1 --port 8001 \
+  --max-model-len 65536 --language-model-only --enable-prefix-caching
+# 4. grade
+python clm/clm_bcp/grade_bcp.py --results runs/bcp_clm/results/strict --questions bcp_data/questions.json \
+  --judge-endpoint http://127.0.0.1:8001/v1 --judge-model qwen35-27b-judge --out runs/bcp_clm/eval
+```
+
+Two runs of this code scored 478/830 = 57.6 % and 472/830 = 56.9 %; two runs of the same setup
+differ by about 1.4 points (one standard deviation). A full run takes about 23 H200 GPU-hours
+(for example 8 GPUs for 3 hours, each with its own model server, search service and 6 runner
+processes), plus about half an hour of one GPU for grading.
 
 ## Citation
 
