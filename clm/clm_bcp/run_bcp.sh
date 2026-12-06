@@ -68,21 +68,27 @@ trap cleanup EXIT INT TERM
 # 1. The model server must generate (a listing in /v1/models alone does not show that).
 SERVED=${MODEL#*/}
 log "model server $API_BASE, models: $(curl -s -m 30 "$API_BASE/models" | tr -d '\n' | cut -c1-300)"
-curl -sf -m 300 "$API_BASE/chat/completions" -H 'Content-Type: application/json' \
-  -d "{\"model\":\"$SERVED\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" \
-  > /dev/null || { log "FATAL: $SERVED at $API_BASE does not answer a chat completion"; exit 3; }
+for attempt in 1 2 3; do
+  reply=$(curl -s -m 300 -w '\nHTTP %{http_code}' "$API_BASE/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$SERVED\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+  [[ "${reply##*HTTP }" == 200 ]] && break
+  log "chat completion attempt $attempt failed: $(echo "$reply" | tr -d '\n' | cut -c1-300)"
+  (( attempt == 3 )) && { log "FATAL: $SERVED at $API_BASE does not answer a chat completion"; exit 3; }
+  sleep 10
+done
 
 # 2. Search service.
 if [[ -z "$BCP_SEARCH_URL" ]]; then
-  URL_FILE="$OUT/logs/search.url.$$"; rm -f "$URL_FILE"
+  SEARCH_LOG="$OUT/logs/search_server-shard$FIRST_SHARD.log"   # one per invocation sharing OUT
+  URL_FILE="$OUT/logs/search-shard$FIRST_SHARD.url"; rm -f "$URL_FILE"
   OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} "$SEARCH_PYTHON" "$HERE/search_server.py" --data-dir "$DATA_DIR" \
     --embed-model "$EMBED_MODEL" --host 127.0.0.1 --port 0 --url-file "$URL_FILE" \
-    > "$OUT/logs/search_server.log" 2>&1 &
+    > "$SEARCH_LOG" 2>&1 &
   SEARCH_PID=$!
-  log "search server pid $SEARCH_PID, log $OUT/logs/search_server.log"
+  log "search server pid $SEARCH_PID, log $SEARCH_LOG"
   for (( t = 0; t < SEARCH_TIMEOUT; t += 5 )); do
     [[ -s "$URL_FILE" ]] && break
-    kill -0 "$SEARCH_PID" 2>/dev/null || { log "FATAL: search server exited"; tail -20 "$OUT/logs/search_server.log"; exit 4; }
+    kill -0 "$SEARCH_PID" 2>/dev/null || { log "FATAL: search server exited"; tail -20 "$SEARCH_LOG"; exit 4; }
     sleep 5
   done
   [[ -s "$URL_FILE" ]] || { log "FATAL: search server not ready after $SEARCH_TIMEOUT s"; exit 4; }
