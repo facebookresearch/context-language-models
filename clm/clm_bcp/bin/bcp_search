@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""bcp_search "<query>" -- top-10 BrowseComp-Plus documents with previews.
+
+Client of the runner's loopback retrieval sidecar (BCP_TOOL_URL).
+"""
+import json
+import os
+import sys
+import urllib.request
+
+if len(sys.argv) < 2 or not " ".join(sys.argv[1:]).strip():
+    print('usage: bcp_search "<query>"', file=sys.stderr)
+    sys.exit(2)
+url = os.environ.get("BCP_TOOL_URL", "")
+if not url:
+    print("Error: BCP_TOOL_URL is not set in this shell.", file=sys.stderr)
+    sys.exit(2)
+payload = json.dumps({"query": " ".join(sys.argv[1:]).strip()}).encode()
+req = urllib.request.Request(url + "/search", data=payload,
+                             headers={"Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=300) as r:
+    sys.stdout.write(r.read().decode("utf-8", "replace"))
+sys.stdout.write("\n")
