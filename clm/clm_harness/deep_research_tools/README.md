@@ -29,7 +29,7 @@ The two sets differ in interface, so numbers from the two setups are not directl
 BrowseComp-Plus questions with the settings of [`configs/bcp.yaml`](../configs/bcp.yaml);
 [`browsecomp_plus/grade_bcp.py`](browsecomp_plus/grade_bcp.py) grades the answers with an LLM
 judge. The [BrowseComp-Plus README](browsecomp_plus/README.md) gives the setup, the commands,
-the settings and the expected results.
+the settings and the cost.
 
 The scripts run from a checkout of this repository; this directory is not an installed Python
 package.
