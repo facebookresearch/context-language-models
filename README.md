@@ -105,14 +105,6 @@ harbor jobs start --repo RulinShao/ContextBench -d contextbench \
   -a clm_contextbench:ClmStream -m openai/<model> --agent-kwarg api_base=http://localhost:8000/v1
 ```
 
-## Reproducing the BrowseComp-Plus results
-
-[`clm/clm_harness/deep_research_tools/browsecomp_plus`](clm/clm_harness/deep_research_tools/browsecomp_plus/)
-runs `ClmAgent` on the 830 BrowseComp-Plus questions with Qwen3.6-27B and the settings of
-[`configs/bcp.yaml`](clm/clm_harness/configs/bcp.yaml), graded by a Qwen3.5-27B judge. Two runs of
-this code scored 485/830 = 58.4 % and 477/830 = 57.5 %. Setup, commands and cost are in its
-[README](clm/clm_harness/deep_research_tools/browsecomp_plus/README.md).
-
 ## Citation
 
 If you find our work helpful, we would appreciate it if you could cite our paper:
