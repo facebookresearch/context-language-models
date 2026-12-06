@@ -131,7 +131,7 @@ python clm/clm_bcp/grade_bcp.py --results runs/bcp_clm/results/strict --question
   --judge-endpoint http://127.0.0.1:8001/v1 --judge-model qwen35-27b-judge --out runs/bcp_clm/eval
 ```
 
-Two runs of this code scored 478/830 = 57.6 % and 472/830 = 56.9 %; two runs of the same setup
+Two runs of this code scored 485/830 = 58.4 % and 477/830 = 57.5 %; two runs of the same setup
 differ by about 1.4 points (one standard deviation). A full run takes about 23 H200 GPU-hours
 (for example 8 GPUs for 3 hours, each with its own model server, search service and 6 runner
 processes), plus about half an hour of one GPU for grading.

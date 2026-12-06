@@ -90,10 +90,27 @@ def grade_one(rec: dict, gold: dict, a) -> dict:
     if text is None:
         out.update(judge_failed=True)
         return out
-    m = re.search(r"correct:\s*\**\s*(yes|no)", text, re.IGNORECASE)
-    out.update(judge_response=text, judge_unparsed=m is None,
-               correct=bool(m and m.group(1).lower() == "yes"))
+    verdict = parse_verdict(text)
+    out.update(judge_response=text, judge_unparsed=verdict is None, correct=verdict is True)
     return out
+
+
+VERDICT_RE = re.compile(r"^[\s*_#-]*correct[\s*_]*:[\s*_]*(yes|no)\b", re.IGNORECASE | re.MULTILINE)
+
+
+def parse_verdict(text: str) -> bool | None:
+    """The judge's ``correct:`` field, read from its final answer only.
+
+    A reasoning judge may print its thinking before the answer, and the thinking can
+    contain a draft ``correct:`` line. Only the text after the last ``</think>`` is
+    read; a reply whose thinking never closes has no verdict. Within the answer, the
+    last ``correct:`` line counts. Returns None when there is no verdict."""
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    elif "<think>" in text:
+        return None
+    found = VERDICT_RE.findall(text)
+    return found[-1].lower() == "yes" if found else None
 
 
 def main() -> None:

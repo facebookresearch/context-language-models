@@ -142,5 +142,20 @@ class RetrievalFormatTests(unittest.TestCase):
         self.assertNotIn("seen earlier", svc.search("q"))
 
 
+@unittest.skipUnless(HAS_REQUESTS, "grade_bcp needs requests")
+class VerdictTests(unittest.TestCase):
+    def test_reads_the_final_answer_only(self):
+        import grade_bcp
+        pv = grade_bcp.parse_verdict
+        self.assertIs(pv("extracted_final_answer: A\nreasoning: same\ncorrect: yes\nconfidence: 90"), True)
+        self.assertIs(pv("**correct:** No"), False)
+        # a draft verdict inside the thinking does not count
+        self.assertIs(pv("<think>maybe correct: yes</think>\ncorrect: no"), False)
+        self.assertIsNone(pv("<think>correct: yes, still thinking"))
+        # untagged thinking: the last verdict line counts, not a phrase earlier in the text
+        self.assertIs(pv("so it is correct: yes?\nwait\n    *   correct: no\n"), False)
+        self.assertIsNone(pv("no verdict here"))
+
+
 if __name__ == "__main__":
     unittest.main()

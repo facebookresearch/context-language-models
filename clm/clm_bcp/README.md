@@ -107,8 +107,8 @@ again.
 
 ## Expected results and cost
 
-Two runs of this code (Qwen3.6-27B, 830 questions, settings below) scored **478/830 = 57.6 %**
-and **472/830 = 56.9 %**. Accuracy varies from run to run: two runs of the same setup differ by
+Two runs of this code (Qwen3.6-27B, 830 questions, settings below), graded with `grade_bcp.py`,
+scored **485/830 = 58.4 %** and **477/830 = 57.5 %**. Accuracy varies from run to run: two runs of the same setup differ by
 about 1.4 points (one standard deviation), so expect a single run to land within a few points
 of these.
 
