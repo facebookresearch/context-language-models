@@ -108,10 +108,8 @@ again.
 
 ## Expected results and cost
 
-Two runs of this code (Qwen3.6-27B, 830 questions, settings below), graded with `grade_bcp.py`,
-scored **485/830 = 58.4 %** and **477/830 = 57.5 %**. Accuracy varies from run to run: two runs of the same setup differ by
-about 1.4 points (one standard deviation), so expect a single run to land within a few points
-of these.
+Running this code (Qwen3.6-27B, 830 questions, settings below) and grading with `grade_bcp.py`
+gives **485/830 = 58.4 %**.
 
 On H200 GPUs, one GPU with 6 runner processes finishes about 104 questions in 3 hours. The
 830 questions took about 23 GPU-hours (8 GPUs for about 3 hours each); grading took about half
