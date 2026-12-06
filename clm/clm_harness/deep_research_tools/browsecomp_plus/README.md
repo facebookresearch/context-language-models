@@ -106,10 +106,7 @@ The summary (`runs/bcp_clm/eval/summary.json`) gives `correct` and `accuracy_pct
 questions. Check that `judge_failed` and `judge_unparsed` are 0; otherwise fix the judge and grade
 again.
 
-## Expected results and cost
-
-Running this code (Qwen3.6-27B, 830 questions, settings below) and grading with `grade_bcp.py`
-gives **485/830 = 58.4 %**.
+## Cost
 
 On H200 GPUs, one GPU with 6 runner processes finishes about 104 questions in 3 hours. The
 830 questions took about 23 GPU-hours (8 GPUs for about 3 hours each); grading took about half
