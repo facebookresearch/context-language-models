@@ -4,11 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Unit tests for ``clm_harness.clm_agent.subagents.SubagentPool``.
-
-The pool is driven directly: the test plays the main agent by writing or deleting slot
-files in a local sandbox and calling ``poll``; sub-agents talk to a scripted model.
-"""
+"""``SubagentPool`` driven directly: the test writes or deletes slot files and polls."""
 
 from __future__ import annotations
 
@@ -51,7 +47,7 @@ class PoolTestBase(unittest.IsolatedAsyncioTestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="clm_subagents_"))
         self.sandbox = F.LocalSandbox(self.tmp / "sandbox")
         self.agent = F.make_agent(self.tmp / "agent", **self.agent_kwargs)
-        self.pool = SubagentPool(self.agent, self.agent._ctx, self.agent._ctx.paths, self.cfg)
+        self.pool = SubagentPool(self.agent, self.cfg)
         await self.agent._ctx.setup_dirs(self.sandbox)
         await self.pool.setup(self.sandbox)
         self._orig = litellm.completion
@@ -112,8 +108,8 @@ class SeedingTests(PoolTestBase):
         self.assertNotIn("TASK_SENTINEL", json.dumps(msgs))
         self.assertEqual(msgs[0]["content"], self.pool.system_prompt())
         roles = [m["role"] for m in msgs[1:]]
-        self.assertEqual(roles[0], "user")  # a user turn first (Anthropic-style APIs)
-        self.assertTrue(all(x != y for x, y in zip(roles, roles[1:])), roles)  # alternating
+        self.assertEqual(roles[0], "user")
+        self.assertTrue(all(x != y for x, y in zip(roles, roles[1:])), roles)
         self.assertEqual(roles[-1], "user")
         return msgs
 
@@ -122,7 +118,7 @@ class SeedingTests(PoolTestBase):
                            {"role": "user", "content": "found x\nContinue with y; write to /w/r.md"}])
         self.assertTrue(msgs[1]["content"].startswith("[Harness note] The turns below are copied"))
         self.assertEqual(msgs[2]["content"], "[script:f] looked around")
-        last = msgs[3]["content"]  # the main agent's appended instruction, then the note
+        last = msgs[3]["content"]
         self.assertTrue(last.startswith("found x\nContinue with y; write to /w/r.md"))
         self.assertIn("You are now a FORKED SUB-AGENT", last)
         self.assertIn("cannot launch sub-agents", last)
@@ -133,7 +129,7 @@ class SeedingTests(PoolTestBase):
     async def test_fork_seed_ending_with_assistant(self) -> None:
         msgs = self._fork([{"role": "user", "content": "note"},
                            {"role": "assistant", "content": "[script:f] next I will search"}])
-        self.assertEqual(msgs[1]["content"], "note")  # no header needed
+        self.assertEqual(msgs[1]["content"], "note")
         self.assertTrue(msgs[-1]["content"].startswith("[Harness note] You are now a FORKED"))
 
     async def test_addendum_follows_config(self) -> None:
@@ -143,13 +139,6 @@ class SeedingTests(PoolTestBase):
         self.assertIn("at most 6 commands", text)
         self.assertIn("10 launches over the whole run", text)
         self.assertNotIn("{{", text)
-
-    async def test_self_compact_not_implemented(self) -> None:
-        with self.assertRaises(NotImplementedError):
-            SubagentConfig.from_kwargs(5, 40, 24, "true")
-        with self.assertRaises(ValueError):
-            SubagentConfig.from_kwargs(0, 40, 24, False)
-        self.assertEqual(SubagentConfig.from_kwargs(), SubagentConfig(5, 40, 24))
 
 
 class LifecycleTests(PoolTestBase):
@@ -165,7 +154,6 @@ class LifecycleTests(PoolTestBase):
         note = await self.finish_all()
         self.assertIn("SUBCTX_0 finished (completed, 2 steps) -> /tmp/.live_ctx/finished_subagents/subctx_0_1/", note)
         self.assertEqual(self.sandbox.read("/tmp/wa/result.txt").strip(), "42")
-        # the slot is free again and the record moved to finished_subagents
         self.assertFalse(self.sandbox.exists(slot(0)))
         self.assertEqual(self.sandbox.read(f"{FIN}/subctx_0_1/brief.txt"), "Compute the answer. [script:a]")
         self.assertEqual(self.sandbox.read(f"{FIN}/subctx_0_1/final_message.txt"),
@@ -182,7 +170,6 @@ class LifecycleTests(PoolTestBase):
         link = json.loads((rec / "link.json").read_text())
         self.assertEqual(link["status"], "completed")
         self.assertIsNotNone(link["fold"])
-        # nothing new to launch: an unchanged state is quiet apart from the status line
         note, spawned = await self.pool.poll("ls")
         self.assertFalse(spawned)
         self.assertEqual(note, "\n[sub-agents: 0/3 running, 1 launched (cap 10)]")
@@ -192,7 +179,7 @@ class LifecycleTests(PoolTestBase):
         self.write_slot(1, "first [script:a]")
         await self.pool.poll("")
         await self.finish_all()
-        self.write_slot(1, "first [script:a]")  # identical text launches again once freed
+        self.write_slot(1, "first [script:a]")
         note, spawned = await self.pool.poll("")
         self.assertTrue(spawned)
         self.assertIn("launched as subctx_1_2", note)
@@ -233,12 +220,12 @@ class LimitTests(PoolTestBase):
         self.assertTrue(spawned)
         self.assertIn("SUBCTX_0 launched as subctx_0_2", note)
         self.assertIn("SUBCTX_1 not launched: lifetime cap of 3 sub-agents reached", note)
-        note, _ = await self.pool.poll("")  # the refusal is reported once per slot content
+        note, _ = await self.pool.poll("")
         self.assertNotIn("lifetime cap", note)
         await self.finish_all()
         self.assertEqual(len(self.pool._workers), 3)
-        self.assertEqual(self.pool.usage()["n_lifetime_cap_refusals"], 1)
-        self.assertTrue(self.sandbox.exists(slot(1)))  # left in place, never launched
+        self.assertEqual(self.pool.n_cap_refusals, 1)
+        self.assertTrue(self.sandbox.exists(slot(1)))
 
     async def test_max_steps(self) -> None:
         self.use({"a": ["echo 1", "echo 2", "echo 3", "echo 4"]})
@@ -249,7 +236,7 @@ class LimitTests(PoolTestBase):
         self.assertEqual(self.worker("subctx_0_1").n_lm_calls, 3)
 
     async def test_max_calls(self) -> None:
-        self.use({"a": [None] * 10})  # never calls a tool
+        self.use({"a": [None] * 10})
         self.write_slot(0, "[script:a]")
         await self.pool.poll("")
         note = await self.finish_all()
@@ -261,7 +248,7 @@ class LimitTests(PoolTestBase):
         self.use({"a": slow, "b": slow, "c": [F.SUBMIT]})
         self.write_slot(0, "[script:a]")
         self.write_slot(1, "[script:b]")
-        self.write_slot(2, "[script:c]")  # beyond n_slots: not a slot
+        self.write_slot(2, "[script:c]")
         note, _ = await self.pool.poll("")
         self.assertIn("sub-agents: 2/2 running, 2 launched", note)
         self.assertNotIn("SUBCTX_2", note)
@@ -300,12 +287,12 @@ class LimitTests(PoolTestBase):
                          "cancelled_end_of_run")
         self.assertTrue((rec / "trajectory.json").is_file())
         self.assertIsNone(json.loads((rec / "link.json").read_text())["fold"])
-        self.assertFalse(self.sandbox.exists(f"{FIN}/subctx_0_1"))  # sandbox left alone
+        self.assertFalse(self.sandbox.exists(f"{FIN}/subctx_0_1"))
 
     async def test_cancel_before_first_step_leaves_record(self) -> None:
         self.use({"a": [F.SUBMIT]})
         self.write_slot(0, "[script:a]")
-        await self.pool.poll("")  # launched, but the task has not run yet
+        await self.pool.poll("")
         await self.pool.cancel_all()
         summary = json.loads((self.record("subctx_0_1") / "summary.json").read_text())
         self.assertEqual((summary["status"], summary["n_lm_calls"]), ("cancelled_end_of_run", 0))
@@ -316,27 +303,13 @@ class WorkerBehaviourTests(PoolTestBase):
     cfg = SubagentConfig(n_slots=2, max_steps=8, lifetime_cap=0)
     agent_kwargs = {"context_budget_tokens": 900, "context_budget_reserve_tokens": 100}
 
-    async def test_budget_stop(self) -> None:
+    async def test_budget_warning_then_final_turn(self) -> None:
         self.use({"a": ["seq 1 150"] * 8})
         self.write_slot(0, "[script:a]")
         await self.pool.poll("")
         note = await self.finish_all()
         self.assertIn("finished (budget", note)
-        traj = json.loads((self.record("subctx_0_1") / "trajectory.json").read_text())
-        notices = [m["content"] for m in traj if m["role"] == "user"
-                   and "FINAL turn" in str(m["content"])]
-        self.assertEqual(len(notices), 1)
-        w = self.worker("subctx_0_1")
-        self.assertLess(w.steps, 8)
-        # the notice is followed by exactly one more turn
-        last_user = max(i for i, m in enumerate(traj) if m in [{"role": "user", "content": notices[0]}])
-        self.assertEqual([m["role"] for m in traj[last_user + 1:]], ["assistant", "tool"])
-
-    async def test_budget_warning_once_before_final_turn(self) -> None:
-        self.use({"a": ["seq 1 150"] * 8})
-        self.write_slot(0, "[script:a]")
-        await self.pool.poll("")
-        await self.finish_all()
+        self.assertLess(self.worker("subctx_0_1").steps, 8)
         traj = json.loads((self.record("subctx_0_1") / "trajectory.json").read_text())
         text = [str(m.get("content")) for m in traj]
         warn = [i for i, t in enumerate(text) if "Write your findings to your result file NOW" in t]
@@ -344,8 +317,8 @@ class WorkerBehaviourTests(PoolTestBase):
         self.assertEqual(len(warn), 1)
         self.assertEqual(len(final), 1)
         self.assertLess(warn[0], final[0])
+        self.assertEqual([m["role"] for m in traj[final[0] + 1:]], ["assistant", "tool"])
         self.assertEqual(traj[warn[0]]["role"], "user")
-        self.assertEqual(traj[warn[0] + 1]["role"], "assistant")  # the worker acted on it
         roles = [m["role"] for m in traj]
         self.assertFalse(any(a == b == "user" for a, b in zip(roles, roles[1:])), roles)
         summary = json.loads((self.record("subctx_0_1") / "summary.json").read_text())
@@ -374,12 +347,12 @@ class WorkerBehaviourTests(PoolTestBase):
         refused = [m["content"] for m in traj if m["role"] == "tool" and "[not run" in m["content"]]
         self.assertEqual(len(refused), 3)
         self.assertEqual(self.worker("subctx_0_1").status, "completed")
-        self.assertNotIn("sub-agents:", json.dumps(traj))  # no status notes for workers
+        self.assertNotIn("sub-agents:", json.dumps(traj))
 
     async def test_worker_uses_base_query_and_own_budget(self) -> None:
         from clm_harness.clm_agent.harness import ClmAgent
 
-        class Hooked(ClmAgent):  # a subclass hooking the main loop, like ContextBench's
+        class Hooked(ClmAgent):
             async def _query_with_retry(self, model, messages):
                 raise AssertionError("subclass query hook used by a sub-agent")
 
@@ -389,7 +362,7 @@ class WorkerBehaviourTests(PoolTestBase):
         agent = Hooked(logs_dir=self.tmp / "hooked", model_name=F.MODEL,
                        context_budget_tokens=900, context_budget_reserve_tokens=100,
                        cost_metric="usd")
-        pool = SubagentPool(agent, agent._ctx, agent._ctx.paths, self.cfg)
+        pool = SubagentPool(agent, self.cfg)
         await pool.setup(self.sandbox)
         self.use({"a": ["echo hi", F.SUBMIT]})
         with mock.patch.object(agent._budget, "calibrate") as calibrate:

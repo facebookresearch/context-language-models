@@ -57,9 +57,7 @@ system_template: |
 
   {{finish_instructions}}
 
-# Sub-agent prompts, used only when the agent runs with subagents=true (see
-# clm_harness.clm_agent.subagents). subagent_addendum is appended to the main agent's
-# system prompt; subagent_system replaces it for each sub-agent.
+# Used only with subagents=true (clm_harness.clm_agent.subagents).
 subagent_addendum: |
   ## Sub-agents
 
@@ -102,9 +100,6 @@ subagent_system: |
   continue. The THOUGHT of that final turn is handed to the main agent as your final
   message, so use it to say what you did and where the results are.
 
-# Sub-agent harness notes. The fork header and note frame a forked context (the header only
-# when the copied turns do not start with a user turn); the warning is given once, at 75% of
-# a sub-agent's context limit.
 subagent_fork_header: |
   [Harness note] The turns below are copied from the main agent's context.
 

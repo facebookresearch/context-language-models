@@ -4,22 +4,9 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Offline stand-ins for the model and the Harbor sandbox, shared by the harness tests.
-
-* :class:`LocalSandbox` runs each command with the host's ``bash`` inside a private
-  temporary root. Absolute ``/tmp/...`` paths in commands and file transfers are mapped
-  into that root and the root is mapped back out of the output, so the agent sees the
-  same paths it would see in a real sandbox and recorded outputs do not depend on where
-  the test ran.
-* :class:`ScriptedLLM` replaces ``litellm.completion``. The main agent follows one
-  script; each sub-agent follows the script named by a ``[script:<name>]`` tag in its
-  first non-system message. Usage numbers are derived from the request text, so runs
-  are deterministic.
-
-Importing this module pins token counting to the chars/4 estimate (no tiktoken
-vocabulary download) and keeps litellm on its bundled price map, so tests never touch
-the network.
-"""
+"""Offline stand-ins for the Harbor sandbox (host ``bash`` under a private root, with
+``/tmp/`` mapped into it) and for ``litellm.completion`` (scripted replies; a sub-agent
+follows the script named by a ``[script:<name>]`` tag). Token counts use chars/4."""
 
 from __future__ import annotations
 
@@ -43,30 +30,22 @@ from harbor.environments.base import ExecResult  # noqa: E402
 from clm_harness.flops_metrics import kv_cache_flops as _kvf  # noqa: E402
 from clm_harness.utils import tokens as _tk  # noqa: E402
 
-# Deterministic, offline token counts everywhere.
 _tk._ENCODER = None
 _tk._ENCODER_NAME = "_failed"
 _kvf._ENCODER = None
 _kvf._ENCODER_TRIED = True
 
-MODEL = "openai/fake-haiku"  # priced by the harness's family table -> non-zero cost
+MODEL = "openai/fake-haiku"
 SUBMIT = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 
 
-# ---------------------------------------------------------------------------
-# Sandbox
-# ---------------------------------------------------------------------------
 class LocalSandbox:
-    """A Harbor-environment look-alike backed by the host shell (see module doc)."""
-
     def __init__(self, root: str | Path) -> None:
         self.root = str(Path(root).resolve())
         (Path(self.root) / "tmp").mkdir(parents=True, exist_ok=True)
         (Path(self.root) / "work").mkdir(parents=True, exist_ok=True)
         (Path(self.root) / "home").mkdir(parents=True, exist_ok=True)
-        self.commands: list[str] = []
 
-    # path mapping ----------------------------------------------------------
     def host(self, path: str) -> Path:
         return Path(self.root + path) if path.startswith("/") else Path(self.root, "work", path)
 
@@ -76,10 +55,8 @@ class LocalSandbox:
     def _from_host(self, text: str) -> str:
         return (text or "").replace(self.root, "")
 
-    # Harbor API ------------------------------------------------------------
     async def exec(self, command: str, cwd: str | None = None, env: dict[str, str] | None = None,
                    timeout_sec: int | None = None, user: Any = None) -> ExecResult:
-        self.commands.append(command)
         proc = await asyncio.create_subprocess_exec(
             "bash", "-c", self._to_host_cmd(command),
             cwd=str(Path(self.root, "work")),
@@ -113,7 +90,6 @@ class LocalSandbox:
             raise FileNotFoundError(source_path)
         shutil.copyfile(src, target_path)
 
-    # test helpers ----------------------------------------------------------
     def read(self, path: str) -> str:
         return self.host(path).read_text()
 
@@ -121,9 +97,6 @@ class LocalSandbox:
         return self.host(path).exists()
 
 
-# ---------------------------------------------------------------------------
-# Model
-# ---------------------------------------------------------------------------
 class _Msg:
     def __init__(self, data: dict[str, Any]) -> None:
         self._data = data
@@ -150,24 +123,18 @@ def _response(content: str, command: str | None, call_id: str, prompt_tokens: in
 
 _TAG_RE = re.compile(r"\[script:([A-Za-z0-9_-]+)\]")
 
-#: A script step: a bash command (str), ``None`` for a turn with no tool call, a dict
-#: ``{"command"|"content"|"sleep"|"raise"}``, or a callable ``(messages) -> step``.
-Step = Any
-
 
 class ScriptedLLM:
-    """Drop-in for ``litellm.completion`` (see module doc). Thread-safe: the harness
-    calls it through ``asyncio.to_thread``."""
+    """A script step is a command, ``None`` (no tool call), a dict with
+    ``command``/``content``/``sleep``/``raise``, or a callable ``(messages) -> step``.
+    The main agent is the caller whose system prompt matches ``main_system`` (default:
+    the first request's)."""
 
-    def __init__(self, main: list[Step], workers: dict[str, list[Step]] | None = None,
-                 *, after_script: Step = SUBMIT, main_system: str | None = None) -> None:
+    def __init__(self, main: list[Any], workers: dict[str, list[Any]] | None = None,
+                 *, main_system: str | None = None) -> None:
         self.main = list(main)
         self.workers = dict(workers or {})
-        self.after_script = after_script
-        # The main agent is recognised by its system prompt, taken from the first request
-        # unless given (pass any non-matching string when every caller is a sub-agent).
-        self.main_system: str | None = main_system
-        self.calls: list[tuple[str, int]] = []  # (who, index), in call order
+        self.main_system = main_system
         self._lock = threading.Lock()
         self._n_main = 0
 
@@ -196,8 +163,7 @@ class ScriptedLLM:
                 idx = sum(1 for m in messages if m.get("role") == "assistant"
                           and str(m.get("content") or "").startswith(f"[{who}#"))
                 script = self.workers[who]
-            self.calls.append((who, idx))
-        step: Step = script[idx] if idx < len(script) else self.after_script
+        step = script[idx] if idx < len(script) else SUBMIT
         if callable(step):
             step = step(messages)
         if isinstance(step, dict):
@@ -214,9 +180,6 @@ class ScriptedLLM:
         return _response(content, command, f"call_{who}_{idx}", prompt_tokens)
 
 
-# ---------------------------------------------------------------------------
-# Agent helpers
-# ---------------------------------------------------------------------------
 def make_agent(logs_dir: str | Path, **kwargs: Any) -> Any:
     from clm_harness.clm_agent.harness import ClmAgent
 
@@ -229,7 +192,6 @@ def make_agent(logs_dir: str | Path, **kwargs: Any) -> Any:
 
 async def run_agent(agent: Any, sandbox: LocalSandbox, llm: Callable[..., Any],
                     instruction: str = "Write the word ready to /tmp/work/out.txt.") -> Any:
-    """Run ``agent`` end to end with ``llm`` standing in for ``litellm.completion``."""
     import litellm
     from harbor.models.agent.context import AgentContext
 
@@ -243,17 +205,3 @@ async def run_agent(agent: Any, sandbox: LocalSandbox, llm: Callable[..., Any],
         litellm.completion = original
     return context
 
-
-def normalized_json(path: str | Path, drop: tuple[str, ...] = ()) -> Any:
-    """Load JSON and zero out wall-clock fields / drop ``drop`` keys (recursively)."""
-    data = json.loads(Path(path).read_text())
-
-    def walk(x: Any) -> Any:
-        if isinstance(x, dict):
-            return {k: (0 if k in ("llm_s", "bash_s") else walk(v))
-                    for k, v in x.items() if k not in drop}
-        if isinstance(x, list):
-            return [walk(v) for v in x]
-        return x
-
-    return walk(data)

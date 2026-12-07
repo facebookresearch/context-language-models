@@ -4,8 +4,7 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""``ClmAgent`` with ``subagents=true``: settings, the env's edit detection, and a full
-scripted run in which the main agent launches sub-agents and uses their results."""
+"""``ClmAgent`` with ``subagents=true``: settings, edit detection, export, end to end."""
 
 from __future__ import annotations
 
@@ -41,15 +40,13 @@ WORKERS = {
 
 
 def wait_files(sandbox: F.LocalSandbox, paths: list[str], command: str, timeout: float = 20.0):
-    """A script step that waits (in the model thread) until ``paths`` exist."""
-
     def step(_messages):
         end = time.monotonic() + timeout
         while not all(sandbox.exists(p) for p in paths):
             if time.monotonic() > end:
                 raise AssertionError(f"sub-agent output never appeared: {paths}")
             time.sleep(0.02)
-        time.sleep(0.2)  # let the worker tasks finish their sandbox bookkeeping
+        time.sleep(0.2)
         return command
 
     return step
@@ -85,7 +82,6 @@ class SettingsTests(unittest.TestCase):
 
     def test_off_by_default(self) -> None:
         agent = F.make_agent(self.tmp)
-        self.assertFalse(agent.subagents)
         self.assertIsNone(agent._subs)
         self.assertFalse(agent._ctx.subagents)
 
@@ -132,9 +128,11 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             F.make_agent(self.tmp, subagents="true", shadow_hints="1")
 
-    def test_self_compact_not_implemented(self) -> None:
+    def test_invalid_settings(self) -> None:
         with self.assertRaises(NotImplementedError):
             F.make_agent(self.tmp, subagents="true", subagent_self_compact="true")
+        with self.assertRaises(ValueError):
+            F.make_agent(self.tmp, subagents="true", n_subagent_slots=0)
 
     def test_contextbench_refuses_subagents(self) -> None:
         stream = types.ModuleType("contextbench.stream")
@@ -152,7 +150,7 @@ class SettingsTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "does not support subagents"):
                 ClmStream(logs_dir=self.tmp, model_name=F.MODEL, subagents="true")
-            ClmStream(logs_dir=self.tmp, model_name=F.MODEL)  # unchanged without it
+            ClmStream(logs_dir=self.tmp, model_name=F.MODEL)
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -162,8 +160,6 @@ class SettingsTests(unittest.TestCase):
 
 
 class EnvEditDetectionTests(unittest.IsolatedAsyncioTestCase):
-    """``cp LIVE_CTX_MAIN.txt SUBCTX_2.txt`` names the mirror but does not edit it."""
-
     async def _step(self, subagents: bool, command: str) -> str:
         tmp = Path(tempfile.mkdtemp(prefix="clm_sa_env_"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -178,7 +174,7 @@ class EnvEditDetectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_fork_copy_gets_no_false_note(self) -> None:
         cmd = f"cp {CTX}/LIVE_CTX_MAIN.txt {CTX}/SUBCTX_2.txt"
         self.assertNotIn("NO change", await self._step(True, cmd))
-        self.assertIn("NO change", await self._step(False, cmd))  # unchanged when off
+        self.assertIn("NO change", await self._step(False, cmd))
 
     async def test_real_edit_still_detected(self) -> None:
         cmd = (f"sed -i 's/^a$/A/' {CTX}/LIVE_CTX_MAIN.txt && "
@@ -189,7 +185,7 @@ class EnvEditDetectionTests(unittest.IsolatedAsyncioTestCase):
         cmd = (f"cat > {CTX}/SUBCTX_0.txt <<'B'\nDo x.\nFinish with: "
                "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\nB")
         self.assertNotIn("submit ignored", await self._step(True, cmd))
-        self.assertIn("submit ignored", await self._step(False, cmd))  # unchanged when off
+        self.assertIn("submit ignored", await self._step(False, cmd))
         self.assertIn("submit ignored", await self._step(
             True, "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT now"))
 
@@ -199,9 +195,6 @@ class EnvEditDetectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ForkExportTests(unittest.TestCase):
-    """A fork starts from the main agent's turns: they are the sub-trajectory's input,
-    not steps it generated."""
-
     def test_fork_subtrajectory_counts_only_its_own_steps(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="clm_sa_fork_"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -219,7 +212,7 @@ class ForkExportTests(unittest.TestCase):
         self.assertEqual(sub.extra["mode"], "fork")
         check = sub.extra["export_check"]
         self.assertTrue(check["consistent"], check)
-        self.assertEqual(check["agent_steps"], 2)  # the fork's own two LM calls
+        self.assertEqual(check["agent_steps"], 2)
         seed = sub.segments[0].input_context
         self.assertEqual(seed[0].role, "system")
         self.assertIn("[script:f] plan", json.dumps([m.content for m in seed]))
@@ -258,7 +251,7 @@ class EndToEndTests(unittest.TestCase):
 
     def test_spawn_turns_are_free(self) -> None:
         free = [t for t in self.timing if t.get("free_ctx_turn")]
-        self.assertEqual(len(free), 2)  # both launch turns printed nothing
+        self.assertEqual(len(free), 2)
         self.assertEqual(self.usage["free_ctx_turns"], 2)
 
     def test_worker_transcripts_stay_out_of_main(self) -> None:
@@ -271,7 +264,6 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(summary["status"], "cancelled_end_of_run")
         self.assertLess(summary["steps"], 40)
 
-    # --- recording / export -------------------------------------------------
     def ctx_traj(self):
         from clm_harness.agent_trajectory_format.models import Trajectory
 
@@ -317,7 +309,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(command(subs["subctx_1_1"].spawn), SPAWN_TWO)
         self.assertEqual(command(subs["subctx_2_1"].spawn), SPAWN_SLOW)
         self.assertIn("/tmp/work/out.txt", command(subs["subctx_0_1"].fold))
-        self.assertIsNone(subs["subctx_2_1"].fold)  # still running when main ended
+        self.assertIsNone(subs["subctx_2_1"].fold)
 
         edges = traj.graph_edges()
         spawns = {(a, b) for a, b, k in edges if k == "spawn"}
@@ -326,7 +318,6 @@ class EndToEndTests(unittest.TestCase):
                          {"subctx_0_1", "subctx_1_1", "subctx_2_1"})
         self.assertEqual({a.split(":")[0] for a, _ in folds}, {"subctx_0_1", "subctx_1_1"})
 
-    # --- accounting ---------------------------------------------------------
     def test_usage_blocks_sum_to_run_totals(self) -> None:
         u = self.usage
         self.assertEqual(u["usage_scope"], "main+subagents")
@@ -335,7 +326,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertAlmostEqual(u["cost_usd"], u["main"]["cost_usd"] + u["subagents"]["cost_usd"])
         self.assertGreater(u["subagents"]["prompt_tokens"], 0)
         self.assertGreater(u["subagents"]["cost_usd"], 0)
-        self.assertEqual(u["n_lm_calls"], u["main"]["n_lm_calls"])  # the main agent's cap
+        self.assertEqual(u["n_lm_calls"], u["main"]["n_lm_calls"])
         self.assertEqual(u["subagents"]["n_launched"], 3)
         self.assertEqual(u["subagents"]["by_status"],
                          {"completed": 2, "cancelled_end_of_run": 1})

@@ -94,9 +94,7 @@ class ContextEnv:
 
     # ----------------------------------------------------------- command wrap
     def wrap(self, command: str, state_dir: str | None = None) -> str:
-        """Run ``command`` in the persistent shell: restore cwd/env, run, save them.
-
-        ``state_dir`` defaults to the main agent's; sub-agents pass their own."""
+        """Run ``command`` in the persistent shell: restore cwd/env, run, save them."""
         if not self.persistent_bash:
             return command
         state_dir = state_dir or self.paths.state_dir
@@ -203,9 +201,6 @@ class ContextEnv:
             p.ctx_dir in command and not any(s in command for s in _NOT_AN_EDIT)
         )
         if self.subagents and any(s in command for s in _NOT_AN_EDIT):
-            # With sub-agents on, a command naming a slot or finished_subagents (e.g. a
-            # fork, `cp LIVE_CTX_MAIN.txt SUBCTX_2.txt`) is not a mirror edit, so no
-            # "NO change" note. A real edit is still detected and applied below.
             touched_ctx = False
         read_back = await self.read_mirror(environment)
         before = tk.count_tokens(messages)[0]
@@ -237,11 +232,9 @@ class ContextEnv:
                     f"`[[CTX_TURN 12 role=assistant]]` (turn index first, then role).]"
                 )
 
-        stdout_block = self.format_tool_result(result)
-        if not (self.subagents and "SUBCTX" in command):
-            # A sub-agent brief normally tells the sub-agent to finish with the submit
-            # command; writing it into a slot is not a misplaced submit.
-            stdout_block = self.append_submit_warning(command, stdout_block)
+        stdout_block = self.append_submit_warning(command, self.format_tool_result(result))
+        if self.subagents and "SUBCTX" in command:
+            stdout_block = self.format_tool_result(result)
         readout = ""
         # Cap/readout see the assistant turn that the harness is about to append
         # (sync, then append msg, then count).

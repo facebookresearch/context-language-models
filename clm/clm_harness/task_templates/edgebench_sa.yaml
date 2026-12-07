@@ -1,13 +1,4 @@
-# Task-instruction (instance) template for EDGEBENCH tasks with sub-agents. Selected with
-# `task_template=edgebench_sa`, together with `subagents=true` (see configs/edgebench_sa.yaml).
-#
-# Identical to edgebench.yaml (see its header for the EdgeBench task contract) plus a
-# final section on running parallel sub-agents. The
-# slot mechanism itself (file paths, slot count, limits) is described in the system prompt
-# when sub-agents are on, so this section only says when and how to use it.
-#
-# NOTE: prose paragraphs are intentionally kept on single (unwrapped) lines so the YAML
-# literal block does not inject mid-sentence newlines into the prompt text.
+# edgebench.yaml plus a section on sub-agents; use with subagents=true.
 instance_template: |
   {{task}}
 
