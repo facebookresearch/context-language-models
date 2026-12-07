@@ -6,7 +6,8 @@
 
 """A scripted default run (sub-agents off) must reproduce the recorded output digests.
 
-The digests were taken from the harness before sub-agents were added. ``usage.json`` and
+The digests were taken from the harness before sub-agents were added, and retaken when
+context edits began to keep untouched messages structured. ``usage.json`` and
 ``timing.json`` are compared after dropping ``code_fingerprint`` and wall-clock fields.
 """
 
@@ -23,20 +24,20 @@ from pathlib import Path
 import clm_fakes as F
 
 DIGESTS = {
-    "context_snapshots/turn-0000.json": "13121d63276d28bd",
-    "context_snapshots/turn-0001.json": "c8b1f0610691e977",
-    "context_snapshots/turn-0002.json": "d6c4e827cf256d48",
-    "context_snapshots/turn-0003.json": "c1172bdd134b2246",
-    "context_snapshots/turn-0004.json": "cbd86857f4635577",
-    "context_snapshots/turn-0005.json": "0de69650e32d391d",
-    "context_snapshots/turn-0006.json": "27cdf8ed88343b80",
-    "context_snapshots/turn-0007.json": "f527fcb3c46d154b",
-    "context_snapshots/turn-0008.json": "57f16fbc1fd65c4f",
-    "context_snapshots/turn-0009.json": "05d7bb4bd49a4d7d",
-    "timing.json": "5f724efdac6c6669",
-    "trajectory.ctx.json": "8e370fcee50194cf",
-    "trajectory.json": "16591c29ffd79f78",
-    "usage.json": "a6fbe6f33071aba3",
+    "context_snapshots/turn-0000.json": "5d29f0fcc0eeba5f",
+    "context_snapshots/turn-0001.json": "08460d16b9e8f235",
+    "context_snapshots/turn-0002.json": "38c65c07b8b39f56",
+    "context_snapshots/turn-0003.json": "57e45f370f63bb78",
+    "context_snapshots/turn-0004.json": "ea2ebd5afda8c575",
+    "context_snapshots/turn-0005.json": "6c54e0f851e40dcb",
+    "context_snapshots/turn-0006.json": "8b4de13763323d7e",
+    "context_snapshots/turn-0007.json": "5ee614e43314cc7f",
+    "context_snapshots/turn-0008.json": "e1fbfb5a5a430cef",
+    "context_snapshots/turn-0009.json": "d409aa696f189e49",
+    "timing.json": "5b760e27e6ee497a",
+    "trajectory.ctx.json": "5b62ad7c33171f52",
+    "trajectory.json": "8506750f19c80a95",
+    "usage.json": "c77e335db85e0fa7",
 }
 
 MAIN_SCRIPT = [
