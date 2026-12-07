@@ -70,8 +70,8 @@ Projects built by the community, not maintained by the CLM authors.
 
 **Related projects**
 
-- [nachalnik](https://github.com/ljedrz/nachalnik): an agent runtime in which every context edit
-  is traceable and reversible. Each context item has its own state, every change is recorded with
+- [nachalnik](https://github.com/ljedrz/nachalnik): an agent runtime with auditable context edits:
+  every edit is traceable and reversible. Each context item has its own state, every change is recorded with
   its reason in an append-only log and can be undone, and the exact request can be previewed before
   it is sent. See its [CLM-style example](https://github.com/ljedrz/nachalnik/tree/clm_example/clm-example).
 
