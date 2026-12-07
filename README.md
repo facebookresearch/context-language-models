@@ -59,12 +59,21 @@ CLM for [Pi](https://github.com/earendil-works/pi):
 pi install npm:@lolipopshock/pi-clm
 ```
 
-Community port for [OpenCode](https://opencode.ai) (not maintained by the CLM authors),
-[opencode-clm](https://github.com/bcmyguest/opencode-clm):
+## Community
 
-```sh
-opencode plugin opencode-clm
-```
+Projects built by the community, not maintained by the CLM authors.
+
+**Ports and integrations**
+
+- [opencode-clm](https://github.com/bcmyguest/opencode-clm): CLM for [OpenCode](https://opencode.ai)
+  (`opencode plugin opencode-clm`).
+
+**Related projects**
+
+- [nachalnik](https://github.com/ljedrz/nachalnik): an agent runtime in which every context edit
+  is traceable and reversible. Each context item has its own state, every change is recorded with
+  its reason in an append-only log and can be undone, and the exact request can be previewed before
+  it is sent. See its [CLM-style example](https://github.com/ljedrz/nachalnik/tree/clm_example/clm-example).
 
 ## Getting started
 
