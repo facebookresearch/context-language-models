@@ -456,7 +456,7 @@ class ClmAgent(BaseAgent):
             self._ctx.protect = self._protect
         else:
             # An applied context edit rebuilds the protected prefix from copies
-            # (context reconciliation), so update the ledger where it sits in `messages` now.
+            # (reconcile_editable), so update the ledger where it sits in `messages` now.
             messages[self._ledger_index]["content"] = content
         self._retry_ledger = messages[self._ledger_index]
 

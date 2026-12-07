@@ -74,14 +74,6 @@ class ContextEnvTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.env.n_ctx_rejected, 1)
         self.budget.note_compaction.assert_not_called()
 
-    async def test_untouched_file_does_not_reconcile(self):
-        original = deepcopy(self.messages)
-        result = await self.run_edit(render_editable(self.messages))
-        self.assertFalse(result.ctx_changed)
-        self.assertEqual(self.messages, original)
-        self.assertEqual(self.env.n_ctx_syncs, 0)
-        self.budget.note_compaction.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

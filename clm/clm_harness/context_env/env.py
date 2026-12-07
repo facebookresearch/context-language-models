@@ -276,8 +276,7 @@ class ContextEnv:
         except ValueError as exc:
             self.n_ctx_rejected += 1
             return f"\n[LIVE_CTX_MAIN.txt: edit rejected — {exc}. Context unchanged.]", False
-        after = tk.count_tokens(candidate)[0]
-        baseline = before
+        after, baseline = tk.count_tokens(candidate)[0], before
         edit_rec.update(before=baseline, after=after)
         if after > baseline and not edit_gate.may_grow(
             allow_growth=self.allow_edit_growth, limit=limit, after=after
@@ -290,7 +289,6 @@ class ContextEnv:
 
         messages[:] = candidate
         self.n_ctx_syncs += 1
-        # Compare actual structured contexts; a lossy round-trip is not a baseline.
         editable = max(baseline - edit_rec["prefix"], 1)
         if abs(baseline - after) >= max(TRIVIAL_EDIT_TOKENS,
                                         int(TRIVIAL_EDIT_FRACTION * editable)):

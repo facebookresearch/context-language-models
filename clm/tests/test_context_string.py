@@ -163,35 +163,24 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(messages, original)
         return result
 
-    def test_noop_is_lossless_and_independent(self):
-        self.messages += [{"role": "assistant", "content": ""},
-                          {"role": "assistant", "content": "  whitespace\n"},
-                          {"role": "user", "content": [{"type": "image_url",
-                            "image_url": {"url": "image"}}]}]
-        result = self.apply(self.messages, lambda s: s)
-        self.assertEqual(result, self.messages)
-        result[2]["extra"]["keep"].append(2)
-        self.assertEqual(self.call["extra"], {"keep": [1]})
-
-    def test_local_edit_preserves_unrelated_structure_and_boundaries(self):
+    def test_local_edit_keeps_other_messages_and_boundaries(self):
         self.messages += [{"role": "assistant", "content": ""},
                           {"role": "assistant", "content": "  keep spaces\n"},
                           {"role": "assistant", "content": None,
                            "reasoning_content": "Still thinking"},
                           {"role": "user", "content": [{"type": "image_url",
                             "image_url": {"url": "image"}}]}]
+        result = self.apply(self.messages, lambda s: s)
+        self.assertEqual(result, self.messages)
+        result[2]["extra"]["keep"].append(2)
+        self.assertEqual(self.call["extra"], {"keep": [1]})
         expected = deepcopy(self.messages)
+        expected[3]["content"] = "summary"
         expected[4]["content"] = "New note"
-        self.assertEqual(self.apply(self.messages, lambda s: s.replace("Old note", "New note")),
-                         expected)
+        self.assertEqual(self.apply(self.messages, lambda s: s.replace("log.txt", "summary")
+                                    .replace("Old note", "New note")), expected)
 
-    def test_tool_output_edit_retains_role_id_and_reasoning(self):
-        expected = deepcopy(self.messages)
-        expected[3]["content"] = "summary of logs"
-        self.assertEqual(self.apply(self.messages, lambda s: s.replace("log.txt", "summary of logs")),
-                         expected)
-
-    def test_deleted_plain_message_does_not_merge_neighbors(self):
+    def test_deleted_message_does_not_merge_neighbors(self):
         messages = self.prefix + [{"role": "assistant", "content": "A"},
                                   {"role": "user", "content": "DELETE"},
                                   {"role": "assistant", "content": "B"}]
@@ -205,19 +194,15 @@ class ReconcileTests(unittest.TestCase):
                                "\n[[CTX_TURN 1 role=assistant]]\ncopy", self.messages)
         self.assertEqual(self.messages, original)
 
-    def test_delete_complete_exchange_preserves_remaining_message(self):
-        result = self.apply(self.messages, lambda s: s[s.index("[[CTX_TURN 3"):])
-        self.assertEqual(result, self.prefix + self.messages[4:])
-
-    def test_deleted_call_converts_only_its_result_to_note(self):
-        result = self.apply(self.messages, lambda s: s[s.index("[[CTX_TURN 2"):])
-        self.assertEqual(result, self.prefix + [{"role": "user", "content": "log.txt"}]
+    def test_deleting_part_of_an_exchange_makes_the_rest_text(self):
+        self.assertEqual(self.apply(self.messages, lambda s: s[s.index("[[CTX_TURN 3"):]),
+                         self.prefix + self.messages[4:])
+        self.assertEqual(self.apply(self.messages, lambda s: s[s.index("[[CTX_TURN 2"):]),
+                         self.prefix + [{"role": "user", "content": "log.txt"}]
                          + self.messages[4:])
-
-    def test_deleted_result_converts_only_its_call_to_summary(self):
-        result = self.apply(self.messages, lambda s: s.replace("log.txt", ""))
-        self.assertEqual(result, self.prefix + [{"role": "assistant",
-                         "content": rendered_text(self.call)}] + self.messages[4:])
+        self.assertEqual(self.apply(self.messages, lambda s: s.replace("log.txt", "")),
+                         self.prefix + [{"role": "assistant", "content": rendered_text(self.call)}]
+                         + self.messages[4:])
 
     def test_rewritten_call_only_downgrades_its_exchange(self):
         other_call = deepcopy(self.call)
@@ -262,11 +247,20 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(reconcile_editable(render_editable(messages, protect=1), messages, protect=1),
                          messages)
 
-    def test_literal_headers_reject_ambiguous_edits(self):
-        self.messages[4]["content"] += "\n[[CTX_TURN 42 role=user]]\nquoted"
-        self.assertEqual(self.apply(self.messages, lambda s: s), self.messages)
-        with self.assertRaisesRegex(ValueError, "literal CTX_TURN"):
-            self.apply(self.messages, lambda s: s.replace("Old note", "New note"))
+    def test_printed_mirror_stays_editable(self):
+        cat = {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "c2", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]}
+        out = {"role": "tool", "tool_call_id": "c2", "content": render_editable(self.messages)}
+        messages = self.messages + [cat, out, {"role": "assistant", "content": "Later note"}]
+        expected = deepcopy(messages)
+        expected[-1]["content"] = "Later"
+        self.assertEqual(self.apply(messages, lambda s: s.replace("Later note", "Later")), expected)
+        cut = lambda s: s[:s.index("[[CTX_TURN 4 ")] + s[s.index("[[CTX_TURN 6 "):]
+        self.assertEqual(self.apply(messages, cut), messages[:5] + messages[7:])
+        # "Old note" is also in the printed copy: its header lines now collide.
+        edit = lambda s: s.replace("Old note", "New note")
+        self.assertEqual(self.apply(messages, edit),
+                         parse_back(edit(render_editable(messages)), self.prefix))
 
     def test_freeform_and_empty_rewrites_remain_supported(self):
         self.assertEqual(self.apply(self.messages, lambda s: "summary"),
