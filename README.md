@@ -67,6 +67,11 @@ Projects built by the community, not maintained by the CLM authors.
 
 - [opencode-clm](https://github.com/bcmyguest/opencode-clm): CLM for [OpenCode](https://opencode.ai)
   (`opencode plugin opencode-clm`).
+- [copilot-clm](https://github.com/DelicateNorman/copilot-clm): experimental launcher for
+  [GitHub Copilot CLI](https://github.com/github/copilot-cli). It implements the context-as-file
+  mechanism through Copilot's BYOK interface and needs an existing OpenAI-compatible endpoint; its
+  budget handling is its own and it does not include suffix cache reuse
+  (`uv tool install git+https://github.com/DelicateNorman/copilot-clm.git@b2a07bd3b13b`).
 
 **Related projects**
 
