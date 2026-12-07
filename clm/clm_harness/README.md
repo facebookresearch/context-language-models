@@ -68,7 +68,7 @@ clm-harbor trial start -p path/to/task -e docker -a clm-minimal -m openai/qwen36
   --agent-kwarg api_base=http://localhost:8000/v1 --clm-config tblite
 ```
 
-- `--clm-config bcp|edgebench|tb21|tblite|<path.yaml>` expands a config into `--agent-kwarg` flags;
+- `--clm-config bcp|edgebench|edgebench_sa|tb21|tblite|<path.yaml>` expands a config into `--agent-kwarg` flags;
   explicit `--agent-kwarg` values take precedence.
 - Unless given, `context_budget_tokens=32000` and `cost_metric=usd` are added.
 - With plain `harbor`, the same agent is `-a clm_harness.clm_agent.harness:ClmAgent`.
@@ -86,6 +86,7 @@ clm/examples/run_harbor.sh path/to/task tblite       # TBLite settings
 clm/examples/run_harbor.sh path/to/task tb21         # Terminal-Bench 2.1 settings
 clm/examples/run_harbor.sh path/to/task bcp          # BrowseComp-Plus settings
 clm/examples/run_harbor.sh path/to/task edgebench    # EdgeBench settings
+clm/examples/run_harbor.sh path/to/task edgebench_sa # EdgeBench settings with sub-agents
 HARBOR_ENV=singularity clm/examples/run_harbor.sh path/to/task tblite --trial-name t1
 ```
 
@@ -96,6 +97,7 @@ for the other environment variables.
 |---|---|---|
 | `configs/bcp.yaml` | BrowseComp-Plus (deep research) | 28672-token budget, 100 task steps (500 and 2000 were also used), 60k-char observations, persistent 90% nudge, 6 rollback retries, shrink edit gate |
 | `configs/edgebench.yaml` | EdgeBench (long-horizon improvement) | 32000-token budget, no step limit in practice, no finish command (`finish_policy: open_ended`), no persistent nudge, 50 retries, hourly checkpoints, EdgeBench finalize message |
+| `configs/edgebench_sa.yaml` | EdgeBench with sub-agents | `edgebench.yaml` plus `subagents: true` (5 slots, 40 commands each, 24 launches per run) and the `edgebench_sa` task template |
 | `configs/tb21.yaml` | Terminal-Bench 2.1 (terminal coding tasks) | 32000-token budget, 64 task steps, 4096 new tokens per step, 180 s command timeout, no rollback retry, no persistent nudge, `top_p` and chat-template options not sent |
 | `configs/tblite.yaml` | TBLite (terminal coding tasks) | as `tb21.yaml`, with 2048 new tokens per step |
 
@@ -119,7 +121,7 @@ from the class defaults below, so pass the config to use them.
 | `finalize_nudge_turns`, `finalize_message` | 3, none | In the last N turns, a notice tells the model to write its final output and submit. The count uses whichever runs out first, task steps or LM calls under the cap (`finalize_on_lm_call_cap`, default on). `finalize_message` is appended to the notice. |
 | `allow_edit_growth` / `CLM_EDIT_GATE` | fit | Edit gate. `fit` accepts an edit if the result fits the limit. `shrink` accepts it only if the context gets smaller. Both take `fit` or `shrink`; the kwarg also takes `true` (fit) or `false` (shrink). A rejected edit is not applied, and the model is told why. The kwarg overrides the env var. |
 | `finish_policy` | `submit` | `submit`: the model ends the run with `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`. `open_ended`: there is no finish command. |
-| `task_template` | `terminal_agent_tasks` | How the task is presented: `terminal_agent_tasks`, `open_problems` (the instruction as is), or `edgebench`. |
+| `task_template` | `terminal_agent_tasks` | How the task is presented: `terminal_agent_tasks`, `open_problems` (the instruction as is), `edgebench`, or `edgebench_sa` (EdgeBench with sub-agents). |
 | `temperature`, `top_p`, `max_tokens` | 0.7, 0.95, 16384 | Sampling. Pass `none` to omit `temperature` or `top_p`. |
 | `cost_metric`, `flops_model_key` | auto | `usd` for priced API models. For local models, use `flops` with a model key (`9b` or `27b`) or `flops_n_body`. With `auto` (the default) the agent needs a FLOPs model size and refuses to start without one, whatever the model; pass `cost_metric=usd` to skip FLOPs accounting. The example script passes `usd` when no config sets it. |
 
@@ -134,3 +136,31 @@ vllm serve Qwen/Qwen3.6-27B --served-model-name qwen36-27b --max-model-len 65536
 
 The server's context window must hold `context_budget_tokens + max_tokens`. For API models,
 pass the litellm model name (e.g. `anthropic/...`) and leave `api_base` unset.
+
+## Sub-agents (optional)
+
+Off by default. With `subagents=true` the main agent can run sub-agents in parallel: writing
+a brief to an idle slot file `/tmp/.live_ctx/SUBCTX_<i>.txt` launches a separate `bash` loop
+of the same model in the same sandbox (a file copied from `LIVE_CTX_MAIN.txt` forks the
+main context instead). The main agent sees only the files a sub-agent writes, its
+`final_message.txt` under `/tmp/.live_ctx/finished_subagents/<sub_id>/`, and a status note
+in its tool results. A turn that only launches sub-agents is not counted as a task step.
+
+```bash
+clm-harbor trial start -p path/to/task -e docker -a clm-minimal -m openai/qwen36-27b \
+  --agent-kwarg api_base=http://localhost:8000/v1 --agent-kwarg subagents=true
+clm/examples/run_harbor.sh path/to/task edgebench_sa
+```
+
+| kwarg | default | what it does |
+|---|---|---|
+| `subagents` | false | Turns the feature on. With it off, nothing below applies. |
+| `n_subagent_slots` | 5 | Slots, and so sub-agents running at once. |
+| `subagent_max_steps` | 40 | Commands per sub-agent. |
+| `subagent_lifetime_cap` | 24 | Launches over the whole run; `0` = unlimited. |
+| `subagent_self_compact` | false | Not implemented; `true` raises an error. |
+
+Sub-agents share the sandbox and run in parallel, so they multiply model calls and cost.
+Each one is recorded under `subagents/<sub_id>/` in the agent log directory and attached to
+`trajectory.ctx.json` as a sub-trajectory; `usage.json` and `compute_cost` then cover the
+main agent and its sub-agents (with `main` and `subagents` parts).
