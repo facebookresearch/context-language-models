@@ -30,10 +30,13 @@ from .builder import TrajectoryBuilder
 from .models import (
     Agent,
     BranchTrigger,
+    FinalMetrics,
     Metrics,
     Observation,
     ObservationResult,
+    SpawnLink,
     Step,
+    SubTrajectory,
     ToolCall,
     Trajectory,
 )
@@ -403,6 +406,113 @@ def _record_export_check(
     return check
 
 
+def _parent_link(traj: Trajectory, lm_call: int | None, **fields: Any) -> SpawnLink | None:
+    if lm_call is None:
+        return None
+    steps = [(seg, st) for seg in traj.segments for st in seg.steps if st.source == "agent"]
+    seg, st = steps[min(lm_call, len(steps)) - 1]
+    return SpawnLink(segment_id=seg.segment_id, step_id=st.step_id,
+                     tool_call_id=st.tool_calls[0].tool_call_id if st.tool_calls else None,
+                     **fields)
+
+
+_FLOPS_SUM_KEYS = (
+    "n_llm_calls", "n_aux_llm_calls", "aux_prefill_tokens", "aux_gen_tokens",
+    "n_reprefill_turns", "completion_tokens", "cache_aware_prefill_tokens",
+    "freeze_prefill_tokens", "naive_prefill_tokens", "cache_hit_tokens",
+    "cache_aware_attn_flops", "freeze_attn_flops", "naive_attn_flops",
+    "cache_aware_flops_linear", "freeze_flops_linear", "naive_flops_linear",
+    "cache_aware_flops", "freeze_flops", "naive_flops",
+)
+
+
+def sum_flops(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum ``kv_cache_flops`` dicts of trajectories that share no KV cache."""
+    out: dict[str, Any] = dict(parts[0]) if parts else {}
+    for k in _FLOPS_SUM_KEYS:
+        vals = [p.get(k) for p in parts]
+        out[k] = None if parts and all(v is None for v in vals) else sum(v or 0 for v in vals)
+    naive = out.get("naive_prefill_tokens") or 0
+    out["cache_saved_frac"] = round((out.get("cache_hit_tokens") or 0) / naive, 4) if naive else 0.0
+    out["freeze_saved_frac"] = (
+        round((naive - (out.get("freeze_prefill_tokens") or 0)) / naive, 4) if naive else 0.0)
+    out["prefill_source"] = ",".join(sorted({str(p.get("prefill_source")) for p in parts}))
+    out["n_parts"] = len(parts)
+    return out
+
+
+def attach_subtrajectories(
+    traj: Trajectory,
+    records: list[dict[str, Any]],
+    *,
+    agent: Agent | dict[str, Any],
+    session_id: str | None,
+    model: str | None,
+    model_key: str | None,
+    n_body: float | None,
+    tokenizer: Any,
+    token_counter: Callable[[list[dict[str, Any]]], int] | None,
+    edit_tool_names: tuple[str, ...],
+    cost_usd: float | None,
+    cost_metric: str,
+    in_rate: float | None,
+    out_rate: float | None,
+) -> None:
+    """Attach sub-agent records (``SubagentPool.records``) as ATIF-CTX sub-trajectories,
+    add ``kv_cache_flops_subagents`` and make ``compute_cost`` cover main + sub-agents."""
+    from ..flops_metrics import attach_flops, summarize_compute_cost
+
+    base = agent if isinstance(agent, Agent) else Agent(**agent)
+    sub_agent = Agent(name=f"{base.name}-subagent", version=base.version,
+                      model_name=base.model_name)
+    subs: list[SubTrajectory] = []
+    for rec in records:
+        d = Path(rec["dir"])
+        entries = _read_snapshot_files(d)
+        final = json.loads((d / "trajectory.json").read_text(encoding="utf-8"))
+        snaps = [m for _, m in entries]
+        seg_records = segment_records_from_snapshots(snaps, final, edit_tool_names=edit_tool_names)
+        # The whole first request (a brief, or a forked transcript) is the sub-agent's input.
+        first = seg_records[0]
+        first["prompt_len"] = min(len(snaps[0] if snaps else final), len(first["messages"]))
+        child = trajectory_from_segment_records(
+            seg_records, sub_agent, session_id=session_id, trajectory_id=rec["sub_id"],
+            token_counter=token_counter, edit_tool_names=edit_tool_names)
+        check = _record_export_check(child, entries, rec["metrics"])
+        if rec["metrics"]:
+            _attach_agent_step_metrics(child, rec["metrics"])
+        attach_flops(child, n_body=n_body, model_key=model_key, model=model,
+                     tokenizer=tokenizer, completion_tokens_total=rec["completion_tokens"])
+        fm = child.final_metrics or FinalMetrics()
+        fm.total_prompt_tokens = rec["prompt_tokens"]
+        fm.total_completion_tokens = rec["completion_tokens"]
+        fm.total_cached_tokens = rec["cached_tokens"]
+        fm.total_cost_usd = rec["cost_usd"]
+        spawn, fold = rec["link"]["spawn"], rec["link"]["fold"] or {}
+        subs.append(SubTrajectory(
+            sub_id=rec["sub_id"], parent_trajectory_id=traj.trajectory_id,
+            spawn=_parent_link(traj, rec["spawn_call"], time_s=spawn["time_s"],
+                               path=spawn["path"],
+                               summary=f"launched {rec['sub_id']} ({rec['mode']})"),
+            fold=_parent_link(traj, rec["fold_call"], time_s=fold.get("time_s"),
+                              path=fold.get("path"),
+                              summary=f"{rec['sub_id']} ended: {rec['status']}"),
+            agent=child.agent, segments=child.segments, final_metrics=fm,
+            extra={k: rec[k] for k in ("slot", "launch", "mode", "status", "steps",
+                                       "n_lm_calls")} | {"export_check": check},
+        ))
+    traj.subtrajectories = subs
+    extra = traj.final_metrics.extra
+    sub_flops = sum_flops([s.final_metrics.extra["kv_cache_flops"] for s in subs])
+    extra["kv_cache_flops_subagents"] = sub_flops
+    both = sum_flops([extra["kv_cache_flops"], sub_flops]) if subs else extra["kv_cache_flops"]
+    extra["compute_cost"] = {
+        **summarize_compute_cost(both, cost_usd=cost_usd, model=model, cost_metric=cost_metric,
+                                 in_rate=in_rate, out_rate=out_rate),
+        "scope": "main+subagents",
+    }
+
+
 def export_ctx_trajectory(
     agent_dir: Path | str,
     *,
@@ -424,6 +534,7 @@ def export_ctx_trajectory(
     aux_gen_tokens: int = 0,
     n_aux_calls: int = 0,
     filename: str | None = "trajectory.ctx.json",
+    subagents: list[dict[str, Any]] | None = None,
 ) -> Trajectory:
     """One-call export used by the harness ``finally`` block: read the per-turn
     snapshots this run wrote, split at compactions, convert to ATIF-CTX, attach
@@ -457,10 +568,18 @@ def export_ctx_trajectory(
     except Exception:  # noqa: BLE001 - pricing must never break export
         _rates = None
     _in, _out = _rates if _rates else (None, None)
+    if subagents is not None:
+        cost_usd += sum(r["cost_usd"] for r in subagents)
     attach_compute_cost(
         traj, cost_usd=cost_usd, model=resolved_model, cost_metric=cost_metric,
         in_rate=_in, out_rate=_out,
     )
+    if subagents is not None:
+        attach_subtrajectories(
+            traj, subagents, agent=agent, session_id=session_id, model=resolved_model,
+            model_key=model_key, n_body=n_body, tokenizer=tokenizer,
+            token_counter=token_counter, edit_tool_names=edit_tool_names, cost_usd=cost_usd,
+            cost_metric=cost_metric, in_rate=_in, out_rate=_out)
     if filename:
         out = Path(agent_dir)
         out.mkdir(parents=True, exist_ok=True)

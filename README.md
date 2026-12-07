@@ -42,6 +42,14 @@ contexts coexist as files.
 - **Reinforcement learning.** We also introduce an online reinforcement learning method for
   CLMs, improving Qwen3.5-9B performance on BrowseComp-Plus by 47.6% while using 12% fewer
   FLOPs.
+- **Efficient serving.** A context edit changes the prompt in the middle, where standard
+  prefix caching must re-prefill everything after the first mismatch. We release
+  [Suffix Cache Reuse](suffix_cache_reuse/) for SGLang and vLLM: it keeps the cached states
+  of every surviving token and re-prefills only the inserted text, matching standard serving
+  on BrowseComp-Plus with 65.5% of its prefix-reuse FLOPs. See the
+  [blog post](https://wai-org.com/blog/clm/) for a deep dive.
+
+<p align="center"><img src="suffix_cache_reuse/assets/scr_teaser.svg" width="100%" alt="Suffix Cache Reuse: after an edit replaces B with B′, A is reused as a prefix, only B′ is prefilled, and the cache of C moves to its new positions"></p>
 
 ## Day 1 Support
 
@@ -51,12 +59,26 @@ CLM for [Pi](https://github.com/earendil-works/pi):
 pi install npm:@lolipopshock/pi-clm
 ```
 
-Community port for [OpenCode](https://opencode.ai) (not maintained by the CLM authors),
-[opencode-clm](https://github.com/bcmyguest/opencode-clm):
+## Community
 
-```sh
-opencode plugin opencode-clm
-```
+Projects built by the community, not maintained by the CLM authors.
+
+**Ports and integrations**
+
+- [opencode-clm](https://github.com/bcmyguest/opencode-clm): CLM for [OpenCode](https://opencode.ai)
+  (`opencode plugin opencode-clm`).
+- [copilot-clm](https://github.com/DelicateNorman/copilot-clm): experimental launcher for
+  [GitHub Copilot CLI](https://github.com/github/copilot-cli). It implements the context-as-file
+  mechanism through Copilot's BYOK interface and needs an existing OpenAI-compatible endpoint; its
+  budget handling is its own and it does not include suffix cache reuse
+  (`uv tool install git+https://github.com/DelicateNorman/copilot-clm.git@b2a07bd3b13b`).
+
+**Related projects**
+
+- [nachalnik](https://github.com/ljedrz/nachalnik): an agent runtime with auditable context edits:
+  every edit is traceable and reversible. Each context item has its own state, every change is recorded with
+  its reason in an append-only log and can be undone, and the exact request can be previewed before
+  it is sent. See its [CLM-style example](https://github.com/ljedrz/nachalnik/tree/clm_example/clm-example).
 
 ## Getting started
 
@@ -79,6 +101,7 @@ clm-harbor run -p <harbor-task> -a clm-minimal -m openai/<model> \
 | [`clm/clm_icl`](clm/clm_icl/) | In-context learning for CLMs |
 | [`clm/clm_rl`](clm/clm_rl/) | Reinforcement learning for CLMs |
 | [`clm/clm_contextbench`](clm/clm_contextbench/) | CLMs on ContextBench |
+| [`clm/clm_harness/deep_research_tools`](clm/clm_harness/deep_research_tools/) | Search tools for deep research and the BrowseComp-Plus reproduction: retrieval service, runner, grader |
 | [`suffix_cache_reuse`](suffix_cache_reuse/) | Suffix Cache Reuse for CLM efficient serving: overview and results |
 | [`suffix_cache_reuse/sglang`](suffix_cache_reuse/sglang/) | Suffix Cache Reuse for SGLang |
 | [`suffix_cache_reuse/vllm`](suffix_cache_reuse/vllm/) | Suffix Cache Reuse for vLLM |

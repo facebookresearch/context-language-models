@@ -55,6 +55,7 @@ class ContextEnv:
         obs_cfg: dict[str, Any] | None = None,
         allow_edit_growth: bool = True,
         context_budget_tokens: int = 0,
+        subagents: bool = False,
     ) -> None:
         self.paths = paths
         self.budget = budget
@@ -65,6 +66,7 @@ class ContextEnv:
         self.obs_cfg = obs_cfg or dict(_DEFAULT_OBS)
         self.allow_edit_growth = allow_edit_growth
         self.context_budget_tokens = int(context_budget_tokens or 0)
+        self.subagents = bool(subagents)
         fd, tmp = tempfile.mkstemp(prefix="live_ctx_mirror_", suffix=".txt")
         os.close(fd)
         self.host_mirror = Path(tmp)
@@ -91,11 +93,11 @@ class ContextEnv:
         await environment.exec(command=cmd, timeout_sec=10)
 
     # ----------------------------------------------------------- command wrap
-    def wrap(self, command: str) -> str:
+    def wrap(self, command: str, state_dir: str | None = None) -> str:
         """Run ``command`` in the persistent shell: restore cwd/env, run, save them."""
         if not self.persistent_bash:
             return command
-        state_dir = self.paths.state_dir
+        state_dir = state_dir or self.paths.state_dir
         return (
             f'cd "$(cat {state_dir}/cwd)" 2>/dev/null || true\n'
             f". {state_dir}/env 2>/dev/null || true\n"
@@ -198,6 +200,8 @@ class ContextEnv:
         touched_ctx = ("LIVE_CTX_MAIN" in command) or (
             p.ctx_dir in command and not any(s in command for s in _NOT_AN_EDIT)
         )
+        if self.subagents and any(s in command for s in _NOT_AN_EDIT):
+            touched_ctx = False
         read_back = await self.read_mirror(environment)
         before = tk.count_tokens(messages)[0]
         limit = self.budget.strict_target or self.context_budget_tokens or 0
@@ -229,6 +233,8 @@ class ContextEnv:
                 )
 
         stdout_block = self.append_submit_warning(command, self.format_tool_result(result))
+        if self.subagents and "SUBCTX" in command:
+            stdout_block = self.format_tool_result(result)
         readout = ""
         # Cap/readout see the assistant turn that the harness is about to append
         # (sync, then append msg, then count).
