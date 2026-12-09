@@ -57,7 +57,7 @@ from ..utils.budget import BudgetController
 from ..utils.finish_policy import SUBMIT_MARKER, FinishPolicy, is_submit_command
 from ..utils.resume import Checkpointer, ResumeState
 from ..utils.skills import SkillMount
-from ..utils.lm_compat import token_cap_key
+from ..utils.lm_compat import token_cap_key, with_reasoning_field
 from ..context_env.edit_gate import resolve_allow_edit_growth
 from ..context_env.env import ContextEnv
 from ..context_env.paths import Paths
@@ -787,6 +787,7 @@ class ClmAgent(BaseAgent):
                             "assistant prefill); the text is yours verbatim:]\n"
                             + tail),
             }]
+        messages = with_reasoning_field(model, api_base, messages)
         for attempt in range(1, _MAX_RETRIES + 1):
             try:
                 kwargs: dict[str, Any] = {
