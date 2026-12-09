@@ -17,7 +17,10 @@ model one `bash` tool and lets it manage its own context by editing a file.
 3. **Command.** The model runs one bash command. To compact, it edits the mirror with
    ordinary tools such as `sed`, `python3` or `cat >`.
 4. **Read back.** If the file changed, the harness parses it back into a valid message list.
-   The system prompt and the task stay pinned. The edit gate decides whether to accept the
+   The system prompt and the task stay pinned. Turns the edit did not touch keep all their
+   fields (reasoning, tool calls, call ids); an edited turn with reasoning or tool calls,
+   and the rest of a tool exchange the edit broke, become plain text. Header numbers
+   identify the messages, so a duplicated header rejects the edit. The edit gate decides whether to accept the
    edit, and the model gets a one-line receipt. A turn that only edits the mirror and prints
    nothing does not count as a task step.
 5. **Finish.** Near the step or LM-call limit, the model is told to write its final
