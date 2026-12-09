@@ -137,6 +137,9 @@ vllm serve Qwen/Qwen3.6-27B --served-model-name qwen36-27b --max-model-len 65536
   --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
 ```
 
+Pass the model as `openai/<served name>` (or `hosted_vllm/...`) with `api_base` set: earlier
+thinking is then also sent back as `reasoning`, the field vLLM 0.16 and later reads.
+
 The server's context window must hold `context_budget_tokens + max_tokens`. For API models,
 pass the litellm model name (e.g. `anthropic/...`) and leave `api_base` unset.
 
