@@ -84,4 +84,21 @@ The hook expects two inputs that the patches do not produce:
 | context | 32K prompt, 32K response |
 | efficiency weight | `w_eff = 0.25` |
 | reward penalties | 0.3 for a trajectory with no tool call, 0.2 for a format failure (failed trajectories only) |
-| training data | OpenResearcher `rl` split (3,040 prompts), one epoch |
+| training data | 3,040 prompts from [OpenResearcher](https://huggingface.co/datasets/OpenResearcher/OpenResearcher-Dataset), one epoch (see below) |
+
+## Training data
+
+The 3,040 training prompts are questions from the public
+[OpenResearcher dataset](https://huggingface.co/datasets/OpenResearcher/OpenResearcher-Dataset).
+Their `qid`s are listed in [`data/openresearcher_rl_qids.txt`](data/openresearcher_rl_qids.txt),
+one per line. Every seed folder of the dataset holds the same questions; select the rows
+with these `qid`s and use `question` as the prompt and `answer` as the reference answer
+for the reward:
+
+```python
+from datasets import load_dataset
+
+qids = set(map(int, open("clm_rl/data/openresearcher_rl_qids.txt").read().split()))
+ds = load_dataset("OpenResearcher/OpenResearcher-Dataset", data_dir="seed_42", split="train")
+rows = ds.select_columns(["qid", "question", "answer"]).filter(lambda r: r["qid"] in qids)
+```
