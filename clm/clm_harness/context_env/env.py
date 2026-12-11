@@ -115,7 +115,7 @@ class ContextEnv:
     async def write_mirror(self, environment: Any, messages: list[dict[str, Any]]) -> str:
         rendered = render_editable(messages, protect=self.protect)
         self.host_mirror.parent.mkdir(parents=True, exist_ok=True)
-        self.host_mirror.write_text(rendered, encoding="utf-8")
+        self.host_mirror.write_text(rendered, encoding="utf-8", newline="\n")
         await environment.upload_file(str(self.host_mirror), self.paths.ctx_file)
         return rendered
 
@@ -212,7 +212,11 @@ class ContextEnv:
         ctx_note = ""
         ctx_changed = False
 
-        if read_back is not None and read_back.strip() != rendered.strip():
+        rendered_for_comparison = rendered.replace("\r\n", "\n").replace("\r", "\n")
+        if (
+            read_back is not None
+            and read_back.strip() != rendered_for_comparison.strip()
+        ):
             ctx_note, ctx_changed = self._apply_edit(
                 messages, read_back, before, limit, edit_rec
             )
