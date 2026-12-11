@@ -98,8 +98,6 @@ def test_diff_opcodes_rejected_fast_plan_falls_back_without_sglang():
 
 
 def _plan_edit(old, new):
-    # Supply a committed side-buffer description and bypass GPU initialization.
-    # The real session matcher, token diff, and relocation planner still run.
     sess = {
         "sid": "s", "key": None, "token_ids": old[:],
         "positions": list(range(len(old))), "side_slot": 0,
@@ -123,43 +121,44 @@ def _plan_edit(old, new):
         return getattr(req, "_kvreuse_plan", None), o._STATS["passthrough_turns"]
 
 
+def _assert_tail(plan, passthrough, old, new, row0, bprime_end, n_c):
+    assert plan is not None
+    assert passthrough == 0
+    tail = plan["tail"]
+    assert tail is not None
+    assert tail["bprime_end"] == bprime_end
+    assert tail["rows"] == list(range(row0, row0 + n_c - 16))
+    assert [old[i] for i in tail["rows"]] == new[bprime_end:bprime_end + n_c - 16]
+    assert tail["n_c"] == n_c
+    assert tail["kext"] == 16
+
+
 def test_plan_middle_deletion_reuses_shifted_suffix():
-    # Exercise both token-level difflib and the real long-input CDC path.
     for n_a, n_c in ((1024, 128), (2048, 256)):
-        a = list(range(n_a))
-        c = list(range(5000, 5000 + n_c))
+        a, c = list(range(n_a)), list(range(5000, 5000 + n_c))
         old, new = a + [9000] + c, a + c
         plan, passthrough = _plan_edit(old, new)
-        assert plan is not None
-        assert passthrough == 0
-        tail = plan["tail"]
-        assert tail is not None
-        assert tail["lead_new_end"] == n_a
-        assert tail["bprime_end"] == n_a  # Direct splice: B' is empty.
-        assert tail["rows"] == list(range(n_a + 1, len(old) - 16))
-        assert tail["old_pos"] == tail["rows"]
-        assert [old[i] for i in tail["rows"]] == new[n_a:-16]
-        assert tail["n_c"] == n_c
-        assert tail["kext"] == 16
+        _assert_tail(plan, passthrough, old, new, n_a + 1, n_a, n_c)
+        assert plan["tail"]["lead_new_end"] == n_a
+        assert plan["tail"]["old_pos"] == plan["tail"]["rows"]
 
 
 def test_plan_middle_insertion_reuses_shifted_suffix():
     for n_a, n_c in ((1024, 128), (2048, 256)):
-        a = list(range(n_a))
-        c = list(range(5000, 5000 + n_c))
+        a, c = list(range(n_a)), list(range(5000, 5000 + n_c))
         old, new = a + c, a + [9000] + c
         plan, passthrough = _plan_edit(old, new)
-        assert plan is not None
-        assert passthrough == 0
-        tail = plan["tail"]
-        assert tail is not None
-        assert tail["lead_new_end"] == n_a
-        assert tail["bprime_end"] == n_a + 1
-        assert tail["rows"] == list(range(n_a, len(old) - 16))
-        assert tail["old_pos"] == tail["rows"]
-        assert [old[i] for i in tail["rows"]] == new[n_a + 1:-16]
-        assert tail["n_c"] == n_c
-        assert tail["kext"] == 16
+        _assert_tail(plan, passthrough, old, new, n_a, n_a + 1, n_c)
+        assert plan["tail"]["lead_new_end"] == n_a
+        assert plan["tail"]["old_pos"] == plan["tail"]["rows"]
+
+
+def test_plan_middle_insertion_with_appended_turn_reuses_shifted_suffix():
+    for n_a, n_c in ((1024, 128), (2048, 256)):
+        a, c = list(range(n_a)), list(range(5000, 5000 + n_c))
+        old, new = a + c, a + [9000] + c + list(range(7000, 7040))
+        plan, passthrough = _plan_edit(old, new)
+        _assert_tail(plan, passthrough, old, new, n_a, n_a + 1, n_c)
 
 
 def test_plan_unchanged_append_and_truncate_still_pass_through():
@@ -175,13 +174,7 @@ def test_plan_same_length_replacement_still_reuses_suffix():
     a, c = list(range(1024)), list(range(5000, 5128))
     old, new = a + [9000] + c, a + [9001] + c
     plan, passthrough = _plan_edit(old, new)
-    assert plan is not None
-    assert passthrough == 0
-    tail = plan["tail"]
-    assert tail is not None
-    assert tail["bprime_end"] == 1025
-    assert tail["rows"] == list(range(1025, len(old) - 16))
-    assert [old[i] for i in tail["rows"]] == new[1025:-16]
+    _assert_tail(plan, passthrough, old, new, 1025, 1025, 128)
 
 
 if __name__ == "__main__":
