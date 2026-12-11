@@ -148,6 +148,8 @@ class ClmStream(CBStreamMixin, ClmAgent):
 
     def __init__(self, *args: Any, skill: str | None = "clm", skills_dir: str | None = None,
                  **kwargs: Any) -> None:
+        if ClmAgent._as_bool(kwargs.get("subagents", False)):
+            raise ValueError("ClmStream does not support subagents=true")
         merged = {**PAPER_KWARGS, **kwargs}
         super().__init__(*args, **merged)
         self.finish_policy = _MarkerFinish(self.finish_policy.mode)

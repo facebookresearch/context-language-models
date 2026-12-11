@@ -1,0 +1,17 @@
+# ClmAgent settings used for Terminal-Bench 2.1 (terminal coding tasks).
+# Run-level settings that a config cannot carry are Harbor flags:
+#   --agent-timeout-multiplier 4.0, and --n-attempts 1 with `clm-harbor run`.
+
+env: {}                          # edit gate: default (fit)
+
+agent_kwargs:
+  max_steps: 64
+  max_tokens: 4096
+  top_p: none                    # not sent; the server default applies
+  send_chat_template_kwargs: false
+  command_timeout: 180
+  context_budget_tokens: 32000
+  max_num_retry_on_limit: 0      # differs from the default (50): no rollback-retry
+  persistent_nudge_ratio: none   # off (the class default is adaptive)
+  task_template: terminal_agent_tasks
+  cost_metric: usd

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..context_utils.context_string import parse_back, render_editable
+from ..context_utils.context_string import reconcile_editable, render_editable
 from ..utils import tokens as tk
 from ..utils.budget import BudgetController
 from ..utils.finish_policy import SUBMIT_MARKER, is_submit_command
@@ -55,6 +55,7 @@ class ContextEnv:
         obs_cfg: dict[str, Any] | None = None,
         allow_edit_growth: bool = True,
         context_budget_tokens: int = 0,
+        subagents: bool = False,
     ) -> None:
         self.paths = paths
         self.budget = budget
@@ -65,6 +66,7 @@ class ContextEnv:
         self.obs_cfg = obs_cfg or dict(_DEFAULT_OBS)
         self.allow_edit_growth = allow_edit_growth
         self.context_budget_tokens = int(context_budget_tokens or 0)
+        self.subagents = bool(subagents)
         fd, tmp = tempfile.mkstemp(prefix="live_ctx_mirror_", suffix=".txt")
         os.close(fd)
         self.host_mirror = Path(tmp)
@@ -73,7 +75,7 @@ class ContextEnv:
         self.turns_since_edit = 0
         self.n_ctx_syncs = 0
         # Syncs whose token delta clears the trivial-edit bar. Raw n_ctx_syncs also
-        # counts parse_back round-trips that move ZERO tokens, so edit counts
+        # counts mirror edits that move ZERO tokens, so edit counts
         # should use this counter, not the raw one.
         self.n_ctx_syncs_real = 0
         self.n_ctx_grew = 0
@@ -91,11 +93,11 @@ class ContextEnv:
         await environment.exec(command=cmd, timeout_sec=10)
 
     # ----------------------------------------------------------- command wrap
-    def wrap(self, command: str) -> str:
+    def wrap(self, command: str, state_dir: str | None = None) -> str:
         """Run ``command`` in the persistent shell: restore cwd/env, run, save them."""
         if not self.persistent_bash:
             return command
-        state_dir = self.paths.state_dir
+        state_dir = state_dir or self.paths.state_dir
         return (
             f'cd "$(cat {state_dir}/cwd)" 2>/dev/null || true\n'
             f". {state_dir}/env 2>/dev/null || true\n"
@@ -113,7 +115,7 @@ class ContextEnv:
     async def write_mirror(self, environment: Any, messages: list[dict[str, Any]]) -> str:
         rendered = render_editable(messages, protect=self.protect)
         self.host_mirror.parent.mkdir(parents=True, exist_ok=True)
-        self.host_mirror.write_text(rendered, encoding="utf-8")
+        self.host_mirror.write_text(rendered, encoding="utf-8", newline="\n")
         await environment.upload_file(str(self.host_mirror), self.paths.ctx_file)
         return rendered
 
@@ -198,6 +200,8 @@ class ContextEnv:
         touched_ctx = ("LIVE_CTX_MAIN" in command) or (
             p.ctx_dir in command and not any(s in command for s in _NOT_AN_EDIT)
         )
+        if self.subagents and any(s in command for s in _NOT_AN_EDIT):
+            touched_ctx = False
         read_back = await self.read_mirror(environment)
         before = tk.count_tokens(messages)[0]
         limit = self.budget.strict_target or self.context_budget_tokens or 0
@@ -208,9 +212,13 @@ class ContextEnv:
         ctx_note = ""
         ctx_changed = False
 
-        if read_back is not None and read_back.strip() != rendered.strip():
+        rendered_for_comparison = rendered.replace("\r\n", "\n").replace("\r", "\n")
+        if (
+            read_back is not None
+            and read_back.strip() != rendered_for_comparison.strip()
+        ):
             ctx_note, ctx_changed = self._apply_edit(
-                messages, rendered, read_back, before, limit, edit_rec
+                messages, read_back, before, limit, edit_rec
             )
         elif touched_ctx:
             rc = getattr(result, "return_code", 0)
@@ -229,6 +237,8 @@ class ContextEnv:
                 )
 
         stdout_block = self.append_submit_warning(command, self.format_tool_result(result))
+        if self.subagents and "SUBCTX" in command:
+            stdout_block = self.format_tool_result(result)
         readout = ""
         # Cap/readout see the assistant turn that the harness is about to append
         # (sync, then append msg, then count).
@@ -260,15 +270,17 @@ class ContextEnv:
     def _apply_edit(
         self,
         messages: list[dict[str, Any]],
-        rendered: str,
         read_back: str,
         before: int,
         limit: int,
         edit_rec: dict[str, Any],
     ) -> tuple[str, bool]:
-        candidate = parse_back(read_back, messages[:self.protect])
-        after = tk.count_tokens(candidate)[0]
-        baseline = tk.count_tokens(parse_back(rendered, messages[:self.protect]))[0]
+        try:
+            candidate = reconcile_editable(read_back, messages, protect=self.protect)
+        except ValueError as exc:
+            self.n_ctx_rejected += 1
+            return f"\n[LIVE_CTX_MAIN.txt: edit rejected — {exc}. Context unchanged.]", False
+        after, baseline = tk.count_tokens(candidate)[0], before
         edit_rec.update(before=baseline, after=after)
         if after > baseline and not edit_gate.may_grow(
             allow_growth=self.allow_edit_growth, limit=limit, after=after
@@ -281,8 +293,6 @@ class ContextEnv:
 
         messages[:] = candidate
         self.n_ctx_syncs += 1
-        # Delta measured baseline-vs-after, both round-tripped through render/parse, so
-        # the comparison uses one ruler.
         editable = max(baseline - edit_rec["prefix"], 1)
         if abs(baseline - after) >= max(TRIVIAL_EDIT_TOKENS,
                                         int(TRIVIAL_EDIT_FRACTION * editable)):
