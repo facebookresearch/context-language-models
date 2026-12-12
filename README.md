@@ -65,9 +65,9 @@ Projects built by the community, not maintained by the CLM authors.
 
 **Ports and integrations**
 
-- [opencode-clm](https://github.com/bcmyguest/opencode-clm): CLM for [OpenCode](https://opencode.ai)
+- [opencode-clm](https://github.com/bcmyguest/opencode-clm) by [@bcmyguest](https://github.com/bcmyguest): CLM for [OpenCode](https://opencode.ai)
   (`opencode plugin opencode-clm`).
-- [copilot-clm](https://github.com/DelicateNorman/copilot-clm): experimental launcher for
+- [copilot-clm](https://github.com/DelicateNorman/copilot-clm) by [@DelicateNorman](https://github.com/DelicateNorman): experimental launcher for
   [GitHub Copilot CLI](https://github.com/github/copilot-cli). It implements the context-as-file
   mechanism through Copilot's BYOK interface and needs an existing OpenAI-compatible endpoint; its
   budget handling is its own and it does not include suffix cache reuse
@@ -75,7 +75,7 @@ Projects built by the community, not maintained by the CLM authors.
 
 **Related projects**
 
-- [nachalnik](https://github.com/ljedrz/nachalnik): an agent runtime with auditable context edits:
+- [nachalnik](https://github.com/ljedrz/nachalnik) by [@ljedrz](https://github.com/ljedrz): an agent runtime with auditable context edits:
   every edit is traceable and reversible. Each context item has its own state, every change is recorded with
   its reason in an append-only log and can be undone, and the exact request can be previewed before
   it is sent. See its [CLM-style example](https://github.com/ljedrz/nachalnik/tree/clm_example/clm-example).
