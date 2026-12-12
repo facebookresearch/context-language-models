@@ -132,21 +132,28 @@ class BudgetController:
     def count(self, messages: list[dict[str, Any]]) -> int:
         """Retained-context token count, CALIBRATED to the served tokenizer.
 
-        The raw count is tiktoken o200k_base (same ruler as the per-turn snapshots).
-        The served model's tokenizer can differ (e.g. ~10% more tokens for some
-        open models), and that error is multiplicative, so a fixed reserve cannot
-        absorb it. The count is therefore scaled by :attr:`tok_ratio`, learned from
-        the server's reported prompt token counts (see :meth:`calibrate`).
+        When exact prompt-template counting is enabled
+        (:func:`tokens.is_exact_prompt_counter`), returns the rendered prompt
+        token count directly without ``tok_ratio`` scaling. Otherwise scales
+        raw encoder counts by :attr:`tok_ratio`, learned from the server's
+        reported prompt token counts (see :meth:`calibrate`).
         """
-        return int(tk.count_tokens(messages)[0] * self.tok_ratio)
+        raw = tk.count_tokens(messages)[0]
+        if tk.is_exact_prompt_counter():
+            return raw
+        return int(raw * self.tok_ratio)
 
     def calibrate(self, response: Any, sent: list[dict[str, Any]]) -> None:
         """Fold the server's reported ``prompt_tokens`` into :attr:`tok_ratio`.
 
-        Clamped to [0.5, 3.0]: a wilder ratio means something else went wrong
-        (truncated or cached prompt, a gateway that counts differently) and must
-        not be allowed to corrupt the budget.
+        Skipped when exact prompt-template counting is active (``tok_ratio``
+        stays 1.0). Clamped to [0.5, 3.0]: a wilder ratio means something else
+        went wrong (truncated or cached prompt, a gateway that counts
+        differently) and must not be allowed to corrupt the budget.
         """
+        if tk.is_exact_prompt_counter():
+            self.tok_ratio = 1.0
+            return
         usage = getattr(response, "usage", None)
         if usage is None and isinstance(response, dict):
             usage = response.get("usage")
@@ -404,6 +411,13 @@ class BudgetController:
         (only ever the newest message; cache-friendly)."""
         if not self.enabled:
             return tool_content
+        if tk.is_exact_prompt_counter():
+            # Reserve room for ContextEnv's trailing `[context: ~X/Y tokens]` readout line.
+            target = max(self.strict_target - 32, 0)
+            if self.count(messages + [{"role": "tool", "content": tool_content}]) <= target:
+                return tool_content
+            room = target - self.count(messages + [{"role": "tool", "content": ""}])
+            return tk.head_tail_truncate(tool_content, max(room, floor), self.budget)
         base = tk.count_tokens(messages)[0]
         room = self.strict_target - base
         body = tk.count_tokens([{"role": "tool", "content": tool_content}])[0]
