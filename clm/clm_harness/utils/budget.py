@@ -404,9 +404,10 @@ class BudgetController:
         (only ever the newest message; cache-friendly)."""
         if not self.enabled:
             return tool_content
-        base = tk.count_tokens(messages)[0]
-        room = self.strict_target - base
-        body = tk.count_tokens([{"role": "tool", "content": tool_content}])[0]
+        room = self.strict_target - self.count(messages)
+        body = tk.count_tokens([{"role": "tool", "content": tool_content}])[0] * self.tok_ratio
         if body <= room:
             return tool_content
-        return tk.head_tail_truncate(tool_content, max(room, floor), self.budget)
+        # head_tail_truncate keeps raw encoder tokens; room is in calibrated units.
+        keep = max(int(room / self.tok_ratio), floor)
+        return tk.head_tail_truncate(tool_content, keep, self.budget)
