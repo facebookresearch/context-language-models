@@ -217,6 +217,7 @@ class ClmAgent(BaseAgent):
         # steps or LM calls left under lm_call_cap. False counts task steps only.
         finalize_on_lm_call_cap: bool | str = True,
         enable_thinking: bool = True,
+        preserve_thinking: bool | str = False,
         send_chat_template_kwargs: bool = True,
         emit_ctx_trajectory: bool = True,
         flops_model_key: str | None = None,
@@ -320,6 +321,7 @@ class ClmAgent(BaseAgent):
         self.n_lm_calls = 0
         self.hit_lm_call_cap = False
         self.enable_thinking = self._as_bool(enable_thinking)
+        self.preserve_thinking = self._as_bool(preserve_thinking)
         self.send_chat_template_kwargs = self._as_bool(send_chat_template_kwargs)
         self.emit_ctx_trajectory = self._as_bool(emit_ctx_trajectory)
         self.flops_model_key = flops_model_key
@@ -809,9 +811,10 @@ class ClmAgent(BaseAgent):
                 ):
                     kwargs["top_p"] = self.top_p
                 if self.send_chat_template_kwargs:
-                    kwargs.setdefault("extra_body", {})["chat_template_kwargs"] = {
-                        "enable_thinking": self.enable_thinking
-                    }
+                    ctk: dict[str, Any] = {"enable_thinking": self.enable_thinking}
+                    if self.preserve_thinking:
+                        ctk["preserve_thinking"] = True
+                    kwargs.setdefault("extra_body", {})["chat_template_kwargs"] = ctk
                 return await asyncio.wait_for(
                     asyncio.to_thread(litellm.completion, **kwargs),
                     timeout=_LLM_TIMEOUT_SECONDS + _LLM_OUTER_TIMEOUT_BUFFER,

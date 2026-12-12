@@ -18,6 +18,9 @@
 #   API_BASE        OpenAI-compatible base URL of the served model, ending in /v1 (required)
 #   MODEL           litellm model name [openai/qwen36-27b]
 #   TOKENIZER       tokenizer of the served model, counts the context budget [Qwen/Qwen3.6-27B]
+#   EXACT_BUDGET_COUNTING  render full prompt via chat_template for exact budget counting: 1 or 0 [0]
+#   CHAT_TEMPLATE   optional .jinja chat template matching server --chat-template [empty]
+#   PRESERVE_THINKING  send chat_template_kwargs.preserve_thinking=True: 1 or 0 [0]
 #   DATA_DIR        directory written by prepare_data.py [./bcp_data]
 #   QUESTIONS       question file [$DATA_DIR/questions.json]
 #   QID_FILE        file of question ids to run, whitespace separated [all questions]
@@ -32,12 +35,15 @@
 #   SEARCH_TIMEOUT  seconds to wait for the search service [1800]
 set -uo pipefail
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then sed -n '8,32p' "$0"; exit 0; fi
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then sed -n '8,35p' "$0"; exit 0; fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 : "${API_BASE:?set API_BASE to the model server, e.g. http://127.0.0.1:30000/v1}"
 MODEL=${MODEL:-openai/qwen36-27b}
 TOKENIZER=${TOKENIZER:-Qwen/Qwen3.6-27B}
+EXACT_BUDGET_COUNTING=${EXACT_BUDGET_COUNTING:-0}
+CHAT_TEMPLATE=${CHAT_TEMPLATE:-}
+PRESERVE_THINKING=${PRESERVE_THINKING:-0}
 DATA_DIR=${DATA_DIR:-$PWD/bcp_data}
 QUESTIONS=${QUESTIONS:-$DATA_DIR/questions.json}
 QID_FILE=${QID_FILE:-}
@@ -102,10 +108,22 @@ log "search service $BCP_SEARCH_URL"
 
 # 3. Runners: shards FIRST_SHARD .. FIRST_SHARD+PROCS-1 of NUM_SHARDS.
 QID_ARGS=(); [[ -n "$QID_FILE" ]] && QID_ARGS=(--qid-file "$QID_FILE")
+EXTRA_ARGS=()
+case "${EXACT_BUDGET_COUNTING,,}" in
+  0|false|no|off|"") ;;
+  1|true|yes|on)     EXTRA_ARGS+=(--exact-budget-counting) ;;
+  *) log "FATAL: EXACT_BUDGET_COUNTING must be 1/0/true/false, got $EXACT_BUDGET_COUNTING"; exit 2 ;;
+esac
+[[ -n "$CHAT_TEMPLATE" ]] && EXTRA_ARGS+=(--budget-chat-template "$CHAT_TEMPLATE")
+case "${PRESERVE_THINKING,,}" in
+  0|false|no|off|"") ;;
+  1|true|yes|on)     EXTRA_ARGS+=(--preserve-thinking) ;;
+  *) log "FATAL: PRESERVE_THINKING must be 1/0/true/false, got $PRESERVE_THINKING"; exit 2 ;;
+esac
 for (( s = FIRST_SHARD; s < FIRST_SHARD + PROCS; s++ )); do
   OMP_NUM_THREADS=1 "$PYTHON" "$HERE/run_bcp_clm.py" --endpoint "$API_BASE" --model "$MODEL" \
     --search-url "$BCP_SEARCH_URL" --questions "$QUESTIONS" "${QID_ARGS[@]}" --out "$OUT" \
-    --budget-tokenizer "$TOKENIZER" --shard "$s" --num-shards "$NUM_SHARDS" \
+    --budget-tokenizer "$TOKENIZER" "${EXTRA_ARGS[@]}" --shard "$s" --num-shards "$NUM_SHARDS" \
     > "$OUT/logs/runner-shard$s.log" 2>&1 &
   RUNNER_PIDS+=($!)
 done

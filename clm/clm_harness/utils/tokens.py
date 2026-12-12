@@ -26,6 +26,107 @@ _SNAPSHOT_DIRNAME = "context_snapshots"
 
 _ENCODER: Any = None
 _ENCODER_NAME: str | None = None
+_HF_TOKENIZER: Any = None
+_ENABLE_THINKING: bool = True
+_PRESERVE_THINKING: bool = False
+
+
+def _normalize_tool_args(messages: list[Any]) -> list[dict[str, Any]]:
+    """Parse JSON-string ``tool_calls[*].function.arguments`` to dicts for chat templates."""
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        if not m.get("tool_calls"):
+            out.append(m)
+            continue
+        tcs = []
+        for tc in m["tool_calls"]:
+            fn = tc.get("function") if isinstance(tc, dict) else None
+            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                try:
+                    fn = {**fn, "arguments": json.loads(fn["arguments"])}
+                    tc = {**tc, "function": fn}
+                except Exception:
+                    pass
+            tcs.append(tc)
+        out.append({**m, "tool_calls": tcs})
+    return out
+
+
+def set_hf_tokenizer(
+    name_or_path: str,
+    *,
+    render_chat_template: bool = False,
+    enable_thinking: bool = True,
+    preserve_thinking: bool = False,
+    chat_template: str | None = None,
+) -> str:
+    """Use a Hugging Face tokenizer for budget counting.
+
+    By default replaces only the encoder (raw message text + ``tok_ratio``
+    calibration). When ``render_chat_template=True`` (or ``chat_template`` is
+    provided), :func:`count_tokens` renders full conversations with
+    ``AutoTokenizer.apply_chat_template`` + ``BASH_TOOL`` for exact prompt
+    token counts.
+    """
+    global _ENCODER, _ENCODER_NAME, _HF_TOKENIZER, _ENABLE_THINKING, _PRESERVE_THINKING
+
+    want_template = bool(render_chat_template or (chat_template or "").strip())
+    hf_tok = None
+    try:
+        from transformers import AutoTokenizer
+
+        hf_tok = AutoTokenizer.from_pretrained(name_or_path)
+        enc = lambda t: hf_tok.encode(t, add_special_tokens=False)  # noqa: E731
+        dec = lambda ids: hf_tok.decode(ids, skip_special_tokens=True)  # noqa: E731
+    except ImportError:
+        if want_template:
+            raise
+        from tokenizers import Tokenizer
+
+        p = Path(name_or_path)
+        tok = (
+            Tokenizer.from_file(str(p / "tokenizer.json"))
+            if p.is_dir()
+            else Tokenizer.from_pretrained(name_or_path)
+        )
+        enc = lambda t: tok.encode(t, add_special_tokens=False).ids  # noqa: E731
+        dec = lambda ids: tok.decode(ids, skip_special_tokens=True)  # noqa: E731
+
+    class _HFEncoder:
+        def encode(self, text: str, disallowed_special: tuple = ()) -> list[int]:  # noqa: ARG002
+            return enc(text)
+
+        def decode(self, ids: list[int]) -> str:
+            return dec(ids)
+
+    _ENCODER = _HFEncoder()
+    _ENABLE_THINKING = bool(enable_thinking)
+    _PRESERVE_THINKING = bool(preserve_thinking)
+    if want_template:
+        override = (chat_template or "").strip()
+        if override:
+            hf_tok.chat_template = Path(override).read_text(encoding="utf-8")
+        tpl_str = getattr(hf_tok, "chat_template", None) or ""
+        if _PRESERVE_THINKING and tpl_str and "preserve_thinking" not in tpl_str:
+            logger.warning(
+                "preserve_thinking=True requested, but the loaded chat template for %s does not "
+                "support `preserve_thinking`; pass --budget-chat-template matching the server's "
+                "--chat-template so local counts match the server.",
+                name_or_path,
+            )
+        _HF_TOKENIZER = hf_tok if tpl_str else None
+    else:
+        _HF_TOKENIZER = None
+    prefix = "hf_chat" if _HF_TOKENIZER is not None else "hf"
+    _ENCODER_NAME = f"{prefix}:{name_or_path}"
+    return _ENCODER_NAME
+
+
+def is_exact_prompt_counter() -> bool:
+    """True when count_tokens renders full prompts via ``AutoTokenizer.apply_chat_template``."""
+    return _ENCODER is not None and _HF_TOKENIZER is not None
 
 
 def get_encoder():
@@ -91,10 +192,36 @@ def approx_tokens(messages: list[Any] | None) -> int:
 
 
 def count_tokens(messages: list[Any] | None) -> tuple[int, str]:
-    """Exact tiktoken token count over all message text. Returns ``(tokens, method)``."""
+    """Count tokens over ``messages``. Returns ``(tokens, method)``.
+
+    When :func:`set_hf_tokenizer` is configured with ``render_chat_template=True``
+    (or an explicit ``chat_template``), full conversations are rendered with the
+    model's Jinja chat template + ``BASH_TOOL`` before encoding so counts match
+    served ``prompt_tokens`` directly. Otherwise sums message text with the
+    active encoder.
+    """
     enc = get_encoder()
     if enc is None:
         return approx_tokens(messages), "approx_chars4"
+    if (
+        _HF_TOKENIZER is not None
+        and isinstance(messages, list)
+        and any(isinstance(m, dict) and m.get("role") == "user" for m in messages)
+    ):
+        try:
+            from .tool_schemas import BASH_TOOL
+
+            rendered = _HF_TOKENIZER.apply_chat_template(
+                _normalize_tool_args(messages),
+                tools=[BASH_TOOL],
+                add_generation_prompt=True,
+                enable_thinking=_ENABLE_THINKING,
+                preserve_thinking=_PRESERVE_THINKING,
+                tokenize=False,
+            )
+            return len(enc.encode(rendered, disallowed_special=())), str(_ENCODER_NAME)
+        except Exception as exc:
+            logger.warning("chat_template render fallback (%s): %s", _ENCODER_NAME, exc)
     total = 0
     for text in _iter_text(messages):
         if text:
