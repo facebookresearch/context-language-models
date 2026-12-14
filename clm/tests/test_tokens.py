@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import clm_fakes as F
 from clm_harness.utils import tokens as tk
 from clm_harness.utils.budget import BudgetController
 
@@ -62,14 +64,28 @@ class _FakeHFTokenizer:
         return " ".join(parts)
 
 
+_THINK_MSGS = [
+    {"role": "user", "content": "find x"},
+    {
+        "role": "assistant",
+        "content": "<think> one two three four five six </think> ok",
+        "tool_calls": [
+            {"function": {"name": "bash", "arguments": json.dumps({"command": "echo hi"})}}
+        ],
+    },
+    {"role": "tool", "content": "hi"},
+    {"role": "user", "content": "CONTEXT BUDGET NUDGE: tidy soon"},
+]
+
+
 class ExactTokenCountingTests(unittest.TestCase):
     def setUp(self) -> None:
         self._saved = (
             tk._ENCODER,
             tk._ENCODER_NAME,
             tk._HF_TOKENIZER,
-            tk._ENABLE_THINKING,
-            tk._PRESERVE_THINKING,
+            tk._CHAT_TEMPLATE_PATH,
+            tk._CHAT_TEMPLATE_KWARGS,
         )
         self.tmp = Path(tempfile.mkdtemp(prefix="clm_tokens_"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -79,8 +95,8 @@ class ExactTokenCountingTests(unittest.TestCase):
             tk._ENCODER,
             tk._ENCODER_NAME,
             tk._HF_TOKENIZER,
-            tk._ENABLE_THINKING,
-            tk._PRESERVE_THINKING,
+            tk._CHAT_TEMPLATE_PATH,
+            tk._CHAT_TEMPLATE_KWARGS,
         ) = self._saved
 
     def _patch_transformers(self, fake_tok: _FakeHFTokenizer):
@@ -95,33 +111,82 @@ class ExactTokenCountingTests(unittest.TestCase):
         self.assertFalse(tk.is_exact_prompt_counter())
 
     def test_exact_rendered_counting_and_preserve_thinking_toggle(self) -> None:
-        msgs = [
-            {"role": "user", "content": "find x"},
-            {
-                "role": "assistant",
-                "content": "<think> one two three four five six </think> ok",
-                "tool_calls": [
-                    {"function": {"name": "bash", "arguments": json.dumps({"command": "echo hi"})}}
-                ],
-            },
-            {"role": "tool", "content": "hi"},
-            {"role": "user", "content": "CONTEXT BUDGET NUDGE: tidy soon"},
-        ]
-
+        msgs = _THINK_MSGS
         with self._patch_transformers(_FakeHFTokenizer()):
-            name_strip = tk.set_hf_tokenizer(
-                "dummy/model", render_chat_template=True, preserve_thinking=False
-            )
+            name_strip = tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
             self.assertEqual(name_strip, "hf_chat:dummy/model")
             self.assertTrue(tk.is_exact_prompt_counter())
+            tk.set_chat_template_kwargs({"enable_thinking": True})
             n_strip, method_strip = tk.count_tokens(msgs)
             self.assertEqual(method_strip, name_strip)
 
-            tk.set_hf_tokenizer(
-                "dummy/model", render_chat_template=True, preserve_thinking=True
-            )
+            tk.set_chat_template_kwargs({"enable_thinking": True, "preserve_thinking": True})
             n_keep, _ = tk.count_tokens(msgs)
         self.assertGreater(n_keep, n_strip)
+
+    def test_counter_takes_thinking_flags_from_agent(self) -> None:
+        with self._patch_transformers(_FakeHFTokenizer()):
+            tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+        for kwargs, want in (
+            ({}, {"enable_thinking": True}),
+            ({"preserve_thinking": True}, {"enable_thinking": True, "preserve_thinking": True}),
+            ({"send_chat_template_kwargs": False}, {}),
+        ):
+            agent = F.make_agent(self.tmp / "agent", **kwargs)
+            self.assertEqual(agent.chat_template_kwargs or {}, want)
+            self.assertEqual(tk._CHAT_TEMPLATE_KWARGS, want)
+        F.make_agent(self.tmp / "agent", preserve_thinking=True)
+        n_keep = tk.count_tokens(_THINK_MSGS)[0]
+        F.make_agent(self.tmp / "agent")
+        self.assertLess(tk.count_tokens(_THINK_MSGS)[0], n_keep)
+
+    def test_render_failure_raises(self) -> None:
+        tok = _FakeHFTokenizer()
+        tok.apply_chat_template = mock.Mock(side_effect=ValueError("bad template"))
+        with self._patch_transformers(tok):
+            tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+        msgs = [{"role": "user", "content": "hi"}]
+        with self.assertRaises(ValueError):
+            tk.count_tokens(msgs)
+        with self.assertRaises(ValueError):
+            BudgetController(budget_tokens=300, reserve_tokens=20).count(msgs)
+
+    def test_warns_when_tokenizer_has_no_chat_template(self) -> None:
+        with self._patch_transformers(_FakeHFTokenizer(chat_template="")), self.assertLogs(
+            tk.logger, level="WARNING"
+        ) as cm:
+            name = tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+        self.assertEqual(name, "hf:dummy/model")
+        self.assertFalse(tk.is_exact_prompt_counter())
+        self.assertEqual(len(cm.output), 1)
+        self.assertIn("no chat template", cm.output[0])
+
+    def test_exact_counting_metadata(self) -> None:
+        with self._patch_transformers(_FakeHFTokenizer()):
+            tk.set_hf_tokenizer("dummy/model")
+            self.assertEqual(tk.exact_counting_metadata(), {})
+            tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+            self.assertEqual(
+                tk.exact_counting_metadata(),
+                {"exact_budget_counting": True, "budget_chat_template": "dummy/model"},
+            )
+            tpl_path = self.tmp / "t.jinja"
+            tpl_path.write_text("preserve_thinking", encoding="utf-8")
+            tk.set_hf_tokenizer("dummy/model", chat_template=str(tpl_path))
+            self.assertEqual(
+                tk.exact_counting_metadata(),
+                {"exact_budget_counting": True, "budget_chat_template": str(tpl_path)},
+            )
+
+    def test_usage_json_records_exact_counting(self) -> None:
+        with self._patch_transformers(_FakeHFTokenizer()):
+            tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+        logs = self.tmp / "agent"
+        asyncio.run(F.run_agent(F.make_agent(logs), F.LocalSandbox(self.tmp / "sandbox"),
+                                F.ScriptedLLM(["echo hi", F.SUBMIT])))
+        usage = json.loads((logs / "usage.json").read_text())
+        self.assertIs(usage["exact_budget_counting"], True)
+        self.assertEqual(usage["budget_chat_template"], "dummy/model")
 
     def test_warns_when_template_lacks_preserve_thinking(self) -> None:
         tpl_path = self.tmp / "no_pt.jinja"
@@ -129,12 +194,14 @@ class ExactTokenCountingTests(unittest.TestCase):
         with self._patch_transformers(_FakeHFTokenizer()), self.assertLogs(
             tk.logger, level="WARNING"
         ) as cm:
-            tk.set_hf_tokenizer("dummy/model", chat_template=str(tpl_path), preserve_thinking=True)
+            tk.set_hf_tokenizer("dummy/model", chat_template=str(tpl_path))
+            tk.set_chat_template_kwargs({"enable_thinking": True, "preserve_thinking": True})
         self.assertTrue(any("preserve_thinking" in m for m in cm.output))
 
     def test_budget_controller_exact_mode_skips_ratio_and_caps_candidate(self) -> None:
         with self._patch_transformers(_FakeHFTokenizer()):
-            tk.set_hf_tokenizer("dummy/model", render_chat_template=True, preserve_thinking=True)
+            tk.set_hf_tokenizer("dummy/model", render_chat_template=True)
+            tk.set_chat_template_kwargs({"enable_thinking": True, "preserve_thinking": True})
             b = BudgetController(budget_tokens=300, reserve_tokens=20)
             b.tok_ratio = 1.5
             msgs = [{"role": "user", "content": " ".join(f"u{i}" for i in range(50))}]

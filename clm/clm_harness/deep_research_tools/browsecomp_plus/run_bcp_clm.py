@@ -110,7 +110,6 @@ def use_budget_tokenizer(
     *,
     render_chat_template: bool = False,
     chat_template: str = "",
-    preserve_thinking: bool = False,
 ) -> str:
     """Count budget tokens with the served model's tokenizer instead of tiktoken.
 
@@ -124,8 +123,6 @@ def use_budget_tokenizer(
     return tk.set_hf_tokenizer(
         name_or_path,
         render_chat_template=render_chat_template,
-        enable_thinking=bool(PAPER_AGENT_KWARGS.get("enable_thinking", True)),
-        preserve_thinking=bool(preserve_thinking),
         chat_template=chat_template or None,
     )
 
@@ -165,6 +162,7 @@ def _read_json(p: Path):
 async def run_question(q: dict, *, args, service, work_root: Path) -> dict:
     from harbor.models.agent.context import AgentContext
 
+    from clm_harness.utils import tokens as tk
     from local_env import LocalBashEnvironment
 
     qid = str(q["id"])
@@ -240,7 +238,8 @@ async def run_question(q: dict, *, args, service, work_root: Path) -> dict:
         "metadata": {"model": args.model, "agent": "clm_harness.clm_agent.harness:ClmAgent",
                      "agent_kwargs": ({**PAPER_AGENT_KWARGS, **overrides}
                                       if overrides else PAPER_AGENT_KWARGS),
-                     "budget_tokenizer": args.budget_tokenizer or "tiktoken"},
+                     "budget_tokenizer": args.budget_tokenizer or "tiktoken",
+                     **tk.exact_counting_metadata()},
     }
 
 
@@ -271,7 +270,6 @@ async def amain(args) -> None:
                     args.exact_budget_counting or args.budget_chat_template
                 ),
                 chat_template=args.budget_chat_template,
-                preserve_thinking=bool(args.preserve_thinking),
             ),
         )
 
