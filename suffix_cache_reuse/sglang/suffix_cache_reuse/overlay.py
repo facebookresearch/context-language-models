@@ -1457,7 +1457,8 @@ def _kvreuse_intercept(scheduler, req):
     deleted = sum(i2 - i1 for t, i1, i2, j1, j2 in ops if t in ("delete", "replace"))
     inserted = sum(j2 - j1 for t, i1, i2, j1, j2 in ops if t in ("insert", "replace"))
 
-    if inserted == 0 or kept == 0 or deleted == 0:
+    shifted = any(t == "equal" and i1 != j1 for t, i1, i2, j1, j2 in ops)
+    if kept == 0 or ((inserted == 0 or deleted == 0) and not shifted):
         sess["token_ids"] = new_ids
         sess["positions"] = list(range(len(new_ids)))
         _STATS["passthrough_turns"] += 1

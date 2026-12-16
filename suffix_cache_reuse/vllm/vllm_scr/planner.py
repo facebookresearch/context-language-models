@@ -211,7 +211,8 @@ def plan_relocation(old_ids, new_ids, n_held, max_blocks=None, min_tail=None, mi
                 other = True
     info["cause"] = ("strip+edit" if strip and other else "strip" if strip
                      else "edit" if other else "append")
-    if inserted == 0 or kept == 0 or deleted == 0:
+    shifted = any(t == "equal" and i1 != j1 for t, i1, i2, j1, j2 in ops)
+    if kept == 0 or ((inserted == 0 or deleted == 0) and not shifted):
         info["reason"] = "passthrough"
         return [], info
     if not (ops and ops[0][0] == "equal" and ops[0][1] == 0 and ops[0][3] == 0):

@@ -41,6 +41,27 @@ def test_plan_deletion():
     print("plan_deletion OK", info)
 
 
+def test_plan_one_sided_edits():
+    rng = random.Random(1)
+    A = [rng.randrange(50000) for _ in range(2000)]
+    C = [rng.randrange(50000) for _ in range(900)]
+    X = [rng.randrange(50000) for _ in range(30)]
+    Q = [rng.randrange(50000) for _ in range(40)]
+    for old, new, row0, bprime_end in ((A + X + C, A + C, len(A) + len(X), len(A)),
+                                       (A + C, A + X + C, len(A), len(A) + len(X)),
+                                       (A + C, A + X + C + Q, len(A), len(A) + len(X))):
+        blocks, info = planner.plan_relocation(old, new, len(old), max_blocks=6, min_tail=64, min_extend=16)
+        assert len(blocks) == 1, (blocks, info)
+        assert blocks[0]["bprime_end"] == bprime_end
+        assert blocks[0]["rows"] == list(range(row0, row0 + len(C) - 16))
+        assert [old[r] for r in blocks[0]["rows"]] == new[bprime_end:bprime_end + len(C) - 16]
+    old = A + C
+    for new in (old, old + Q, old[:-1]):
+        blocks, info = planner.plan_relocation(old, new, len(old), max_blocks=6, min_tail=64, min_extend=16)
+        assert blocks == [] and info["reason"] == "passthrough", info
+    print("plan_one_sided_edits OK")
+
+
 def test_session_match():
     s = {"s1": {"key": None, "token_ids": list(range(3000)), "snap": True},
          "s2": {"key": "salt", "token_ids": list(range(3000)), "snap": True}}
@@ -76,6 +97,7 @@ def test_rerotate():
 
 if __name__ == "__main__":
     test_plan_deletion()
+    test_plan_one_sided_edits()
     test_session_match()
     test_rerotate()
     print("unit tests: all passed")
