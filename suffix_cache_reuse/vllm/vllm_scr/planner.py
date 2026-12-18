@@ -178,7 +178,23 @@ def find_session(sessions, new_ids, key=None, stats=None):
     return best_sid
 
 
-def plan_relocation(old_ids, new_ids, n_held, max_blocks=None, min_tail=None, min_extend=None):
+def recompute_from(mode, new_ids, block_starts, turn_id=None):
+    """First new-prompt position that no relocated span may reach (KVREUSE_RECOMPUTE).
+
+    tail: none; turn: the newest message (from its turn token) and the generation prompt;
+    suffix: everything from the start of the last surviving span.
+    """
+    if mode == "suffix" and block_starts:
+        return max(block_starts)
+    if mode == "turn" and turn_id is not None:
+        marks = [i for i, t in enumerate(new_ids) if t == turn_id][-2:]
+        if marks:
+            return marks[0]
+    return len(new_ids)
+
+
+def plan_relocation(old_ids, new_ids, n_held, max_blocks=None, min_tail=None, min_extend=None,
+                    recompute=None, turn_id=None):
     """Relocation plan for `new_ids` given the held KV of `old_ids` (rows < n_held valid).
 
     Returns (blocks, info). blocks is a position-sorted list of dicts
@@ -229,17 +245,19 @@ def plan_relocation(old_ids, new_ids, n_held, max_blocks=None, min_tail=None, mi
         cands.append((n_c, k, ci1, ci2, cj1, cj2))
     cands.sort(reverse=True)
     info["cands"] = len(cands)
+    stop = recompute_from(recompute or C.get("KVREUSE_RECOMPUTE"), new_ids, [c[4] for c in cands], turn_id)
     acc = []
     for n_c, k, ci1, ci2, cj1, cj2 in cands:
         if len(acc) >= max_blocks:
             break
-        if n_c - kext < min_tail:
+        kx = max(kext, cj2 - stop)
+        if n_c - kx < min_tail:
             continue
-        if old_ids[ci1:ci2 - kext] != new_ids[cj1:cj2 - kext]:
+        if old_ids[ci1:ci2 - kx] != new_ids[cj1:cj2 - kx]:
             continue
-        if len(new_ids) - (cj2 - kext) < kext:
+        if len(new_ids) - (cj2 - kx) < kext:
             continue
-        acc.append({"bprime_end": cj1, "rows": list(range(ci1, ci2 - kext)), "n_c": n_c})
+        acc.append({"bprime_end": cj1, "rows": list(range(ci1, ci2 - kx)), "n_c": n_c})
     acc.sort(key=lambda b: b["bprime_end"])
     if not acc:
         info["reason"] = "no_tail"

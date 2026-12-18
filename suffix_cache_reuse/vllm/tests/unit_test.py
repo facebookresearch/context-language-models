@@ -62,6 +62,22 @@ def test_plan_one_sided_edits():
     print("plan_one_sided_edits OK")
 
 
+def test_plan_recompute():
+    rng = random.Random(1)
+    T = 7
+    tok = lambda n: [rng.randrange(8, 50000) for _ in range(n)]
+    A, B, B2, C, Q, G = tok(2000), tok(300), tok(200), tok(900), tok(40), tok(5)
+    old = A + B + C + [T] + Q + [T] + G
+    new = A + B2 + C + [T] + Q + [T] + G
+    tail, _ = planner.plan_relocation(old, new, len(old), min_extend=16, recompute="tail", turn_id=T)
+    assert [len(b["rows"]) for b in tail] == [len(C) + len(Q) + 2 + len(G) - 16]
+    turn, _ = planner.plan_relocation(old, new, len(old), min_extend=16, recompute="turn", turn_id=T)
+    assert [len(b["rows"]) for b in turn] == [len(C)]
+    suffix, info = planner.plan_relocation(old, new, len(old), min_extend=16, recompute="suffix", turn_id=T)
+    assert suffix == [] and info["reason"] == "no_tail"
+    print("plan_recompute OK")
+
+
 def test_session_match():
     s = {"s1": {"key": None, "token_ids": list(range(3000)), "snap": True},
          "s2": {"key": "salt", "token_ids": list(range(3000)), "snap": True}}
@@ -98,6 +114,7 @@ def test_rerotate():
 if __name__ == "__main__":
     test_plan_deletion()
     test_plan_one_sided_edits()
+    test_plan_recompute()
     test_session_match()
     test_rerotate()
     print("unit tests: all passed")

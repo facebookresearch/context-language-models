@@ -57,6 +57,17 @@ def test_fallback_without_restore_leaves_state():
     assert r._kvreuse_ssm_shadow is None
 
 
+def test_recompute_from():
+    ids = [1, 7, 2, 3, 7, 4, 5, 7, 6]
+    with patch.dict(o._RT, {"turn_id": 7}):
+        assert o._recompute_from("tail", ids, [2, 5]) == len(ids)
+        assert o._recompute_from("turn", ids, [2, 5]) == 4
+        assert o._recompute_from("suffix", ids, [2, 5]) == 5
+        assert o._recompute_from("turn", [1, 2], []) == 2
+    with patch.dict(o._RT, {"turn_id": None}):
+        assert o._recompute_from("turn", ids, [2]) == len(ids)
+
+
 def test_diff_opcodes_short_fallback_without_sglang():
     with patch.multiple(o, _FASTDIFF=True, _FASTDIFF_MIN=2048):
         with patch.object(o, "_fast_opcodes") as fast:

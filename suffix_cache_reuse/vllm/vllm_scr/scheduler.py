@@ -53,6 +53,11 @@ def _log(msg):
     print(f"[scr] {msg}", file=sys.stderr, flush=True)
 
 
+def _token_id(tok, token):
+    i = tok.convert_tokens_to_ids(token)
+    return i if isinstance(i, int) and i >= 0 and i != tok.unk_token_id else None
+
+
 # --------------------------------------------------------------------------------------------
 # Integration seam (no source patching)
 # --------------------------------------------------------------------------------------------
@@ -120,17 +125,21 @@ class SCRMixin:
                                 if isinstance(grp.kv_cache_spec, MambaSpec)]
         self._scr_bs = {g: groups[g].kv_cache_spec.block_size for g in self._scr_attn_gids}
         self._scr_mbs = {g: groups[g].kv_cache_spec.block_size for g in self._scr_mamba_gids}
-        if str(C.get("KVREUSE_THINK_IDS")) == "auto":
+        self._scr_recompute = C.get("KVREUSE_RECOMPUTE")
+        self._scr_turn_id = None
+        if str(C.get("KVREUSE_THINK_IDS")) == "auto" or self._scr_recompute == "turn":
             try:
                 from transformers import AutoTokenizer
                 mc = self.vllm_config.model_config
                 tok = AutoTokenizer.from_pretrained(mc.tokenizer, trust_remote_code=mc.trust_remote_code)
-                ids = [tok.convert_tokens_to_ids(t) for t in ("<think>", "</think>")]
-                ids = [i for i in ids if isinstance(i, int) and i >= 0 and i != tok.unk_token_id]
-                os.environ["KVREUSE_THINK_IDS"] = ",".join(map(str, ids))
+                self._scr_turn_id = _token_id(tok, C.get("KVREUSE_TURN_TOKEN"))
+                if str(C.get("KVREUSE_THINK_IDS")) == "auto":
+                    ids = [_token_id(tok, t) for t in ("<think>", "</think>")]
+                    os.environ["KVREUSE_THINK_IDS"] = ",".join(str(i) for i in ids if i is not None)
             except Exception as e:
-                _log(f"think ids not resolved ({e}); cause label disabled")
-                os.environ["KVREUSE_THINK_IDS"] = ""
+                _log(f"tokenizer not resolved ({e}); cause label and recompute=turn disabled")
+                if str(C.get("KVREUSE_THINK_IDS")) == "auto":
+                    os.environ["KVREUSE_THINK_IDS"] = ""
         self._scr_t_last = time.time()
         self._scr_audit_every = C.get("KVREUSE_AUDIT", int)   # 0: off; N: refcount audit every N steps
         self._scr_steps = 0
@@ -164,7 +173,7 @@ class SCRMixin:
              f"cache_relocated={int(self._scr_cache_reloc)} async={isinstance(self, AsyncScheduler)} "
              f"mamba_groups={self._scr_mamba_gids} mamba_block_size={self._scr_mbs} "
              f"mamba_cache_mode={self._scr_mamba_mode} ssm_mode={self._scr_ssm_mode} ssm_save={self._scr_ssm_save} "
-             f"think_ids={os.environ.get('KVREUSE_THINK_IDS')}")
+             f"think_ids={os.environ.get('KVREUSE_THINK_IDS')} recompute={self._scr_recompute} turn_id={self._scr_turn_id}")
 
     def _scr_unsupported(self):
         """Configurations SCR has not been built for: serve them unchanged."""
@@ -422,7 +431,8 @@ class SCRMixin:
         snap = sess.get("snap")
         if snap is not None and not request.skip_reading_prefix_cache:
             blocks, info = planner.plan_relocation(snap["ids"], new_ids, snap["n_held"],
-                                                   max_blocks=self._scr_max_blocks)
+                                                   max_blocks=self._scr_max_blocks,
+                                                   recompute=self._scr_recompute, turn_id=self._scr_turn_id)
             acct["reason"] = info.get("reason", "")
             acct["cause"] = info.get("cause", "-")
             if blocks and self._scr_mamba_gids and self._scr_ssm_mode == "fork" and not snap.get("ssm"):

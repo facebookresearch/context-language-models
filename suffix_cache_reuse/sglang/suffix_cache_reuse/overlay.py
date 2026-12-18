@@ -40,6 +40,11 @@ Environment knobs (read once at import time):
   KVREUSE_SSM_MODE       fork | strict | none, recurrent-state handling.
   KVREUSE_V6_MIN_EXTEND  tokens of each block forwarded (not relocated) so the
                          model always runs on real tokens before the next step.
+  KVREUSE_RECOMPUTE      tail | turn | suffix: what is forwarded after the last
+                         relocated block. tail forwards KVREUSE_V6_MIN_EXTEND
+                         tokens; turn also forwards the whole newest message
+                         (from its KVREUSE_TURN_TOKEN) and the generation prompt;
+                         suffix relocates no block after the last edit.
   KVREUSE_SIDE_SESSIONS  conversations held in the side buffer.
   KVREUSE_SIDE_TOKENS    tokens held per conversation in the side buffer.
   KVREUSE_MAX_SESSIONS   conversations tracked for session matching (LRU).
@@ -71,6 +76,8 @@ _V6_MIN_TAIL = int(os.environ.get("KVREUSE_V6_MIN_TAIL", "64"))
 # instead of relocated, so the linear-attention layers always run on real tokens
 # before the next relocated block and before the first sampled token.
 _V6_MIN_EXTEND = int(os.environ.get("KVREUSE_V6_MIN_EXTEND", "16"))
+_RECOMPUTE = os.environ.get("KVREUSE_RECOMPUTE", "turn").lower()
+_TURN_TOKEN = os.environ.get("KVREUSE_TURN_TOKEN", "<|im_start|>")
 # K: plan up to K of the largest surviving blocks after the edit point. Each is
 # spliced at its own new position with its own RoPE shift; the new text between
 # blocks is forwarded in between. K=1 relocates the single largest block.
@@ -979,7 +986,7 @@ if _ON:
               f"fastdiff={_FASTDIFF} cdc_target={_CDC_TARGET} "
               f"fastdiff_min={_FASTDIFF_MIN} timing={_TIMING} min_extend={_V6_MIN_EXTEND} t6_guard={_T6_GUARD} trace={_TRACE} "
               f"evict_on_fail={_EVICT_ON_FAIL} evict_margin={_EVICT_MARGIN} "
-              f"| v6.10k multiblock=1 max_blocks={_MAX_BLOCKS} mb_min_gap={_MB_MIN_GAP} splice_retry={_SPLICE_RETRY}",
+              f"| v6.10k multiblock=1 max_blocks={_MAX_BLOCKS} mb_min_gap={_MB_MIN_GAP} splice_retry={_SPLICE_RETRY} recompute={_RECOMPUTE}",
               flush=True)
 
     except Exception:
@@ -1344,6 +1351,25 @@ def _ssm_restore(req):
 # ---------------------------------------------------------------------------
 # Planning (runs when a request enters the waiting queue)
 # ---------------------------------------------------------------------------
+def _token_id(tok, token):
+    try:
+        i = tok.convert_tokens_to_ids(token)
+    except Exception:
+        return None
+    return i if isinstance(i, int) and i >= 0 and i != tok.unk_token_id else None
+
+
+def _recompute_from(mode, new_ids, block_starts):
+    """First new-prompt position that no relocated block may reach."""
+    if mode == "suffix" and block_starts:
+        return max(block_starts)
+    if mode == "turn" and _RT.get("turn_id") is not None:
+        marks = [i for i, t in enumerate(new_ids) if t == _RT["turn_id"]][-2:]
+        if marks:
+            return marks[0]
+    return len(new_ids)
+
+
 def _kvreuse_intercept(scheduler, req):
     """Match the request to its conversation, diff, and attach a relocation plan."""
     if not hasattr(scheduler, "_kvreuse_sessions"):
@@ -1371,6 +1397,7 @@ def _kvreuse_intercept(scheduler, req):
             print(f"[kvreuse] sliding-window model: reserving last "
                   f"{_RT['swa_window']} tokens for re-prefill", flush=True)
         _RT["rotary"] = _find_rotary(mr.model)
+        _RT["turn_id"] = _token_id(getattr(scheduler, "tokenizer", None), _TURN_TOKEN)
         _RT["sessions"] = scheduler._kvreuse_sessions
         _RT["scheduler"] = scheduler
         _RT["tree_cache"] = getattr(scheduler, "tree_cache", None)
@@ -1501,41 +1528,43 @@ def _kvreuse_intercept(scheduler, req):
         _cands.sort(reverse=True)
         _kext = max(1, int(_ks(req, "minext", _V6_MIN_EXTEND) or _V6_MIN_EXTEND))
         _maxb = max(1, int(_ks(req, "maxblocks", _MAX_BLOCKS) or _MAX_BLOCKS))
+        _stop = _recompute_from(_ks(req, "recompute", _RECOMPUTE), new_ids, [c[4] for c in _cands])
         _acc = []
         for n_c, kC, ci1, ci2, cj1, cj2 in _cands:
             if len(_acc) >= _maxb:
                 break
-            if n_c - _kext < _mintail:
+            _kx = max(_kext, cj2 - _stop)
+            if n_c - _kx < _mintail:
                 continue
-            _aligned = len(_sids) >= ci2 and list(_sids[ci1:ci2 - _kext]) == list(old_ids[ci1:ci2 - _kext]) == list(new_ids[cj1:cj2 - _kext])
+            _aligned = len(_sids) >= ci2 and list(_sids[ci1:ci2 - _kx]) == list(old_ids[ci1:ci2 - _kx]) == list(new_ids[cj1:cj2 - _kx])
             if not _aligned:
                 _STATS["v6_tail_misaligned"] = _STATS.get("v6_tail_misaligned", 0) + 1
-                _log(f"kv6 rid={getattr(req,'rid','?')} TAIL ROWS MISALIGNED: side rows {ci1}:{ci2-_kext} != C tokens (side_ids={len(_sids)} n_side={n_side}) -> next candidate")
+                _log(f"kv6 rid={getattr(req,'rid','?')} TAIL ROWS MISALIGNED: side rows {ci1}:{ci2-_kx} != C tokens (side_ids={len(_sids)} n_side={n_side}) -> next candidate")
                 continue
-            if len(new_ids) - (cj2 - _kext) < _kext:
+            if len(new_ids) - (cj2 - _kx) < _kext:
                 continue
-            _acc.append({"rows": list(range(ci1, ci2 - _kext)), "old_pos": positions[ci1:ci2 - _kext],
-                         "bprime_end": cj1, "n_c": n_c, "cj2": cj2})
+            _acc.append({"rows": list(range(ci1, ci2 - _kx)), "old_pos": positions[ci1:ci2 - _kx],
+                         "bprime_end": cj1, "n_c": n_c, "end": cj2 - _kx})
             if len(_acc) == 1:
                 tail = {"rows": _acc[0]["rows"], "old_pos": _acc[0]["old_pos"],
                         "bprime_end": cj1, "lead_new_end": a_new_end, "n_c": n_c, "kext": _kext}
                 _STATS["v6_tail_plans"] = _STATS.get("v6_tail_plans", 0) + 1
                 if _DEBUG:
                     _log(f"kv6 rid={getattr(req,'rid','?')} v6.10 tail: C=ops[{kC}] n_c={n_c} new=[{cj1},{cj2}) "
-                         f"D_ops={[o[0][:3] for o in ops[kC + 1:]][:6]} kext={_kext} reloc={n_c - _kext} "
-                         f"extend_from={cj2 - _kext} live={len(new_ids)} cands={len(_cands)}")
+                         f"D_ops={[o[0][:3] for o in ops[kC + 1:]][:6]} kext={_kx} reloc={n_c - _kx} "
+                         f"extend_from={cj2 - _kx} live={len(new_ids)} cands={len(_cands)}")
             if _maxb <= 1:
                 break
         if len(_acc) > 1:
             _sched = sorted(_acc, key=lambda b: b["bprime_end"])
             if _MB_MIN_GAP > 0:
-                _keep, _end_prev = [_sched[0]], _sched[0]["cj2"] - _kext
+                _keep, _end_prev = [_sched[0]], _sched[0]["end"]
                 for _b in _sched[1:]:
                     if _b["bprime_end"] - _end_prev < _MB_MIN_GAP:
                         _STATS["v6_mb_gap_dropped"] = _STATS.get("v6_mb_gap_dropped", 0) + 1
                         continue
                     _keep.append(_b)
-                    _end_prev = _b["cj2"] - _kext
+                    _end_prev = _b["end"]
                 _sched = _keep
             if len(_sched) > 1:
                 _first = _sched[0]
@@ -1547,7 +1576,7 @@ def _kvreuse_intercept(scheduler, req):
                 _STATS["v6_mb_extra_blocks"] = _STATS.get("v6_mb_extra_blocks", 0) + len(_sched) - 1
                 _log(f"kv6 rid={getattr(req,'rid','?')} multiblock plan: K={len(_sched)} "
                      f"stops={[b['bprime_end'] for b in _sched]} "
-                     f"reloc={[b['n_c'] - _kext for b in _sched]} "
+                     f"reloc={[len(b['rows']) for b in _sched]} "
                      f"kext={_kext} maxb={_maxb} cands={len(_cands)} live={len(new_ids)}")
     if _DEBUG and tail is None and _kb(req, "v6", _V6):
         _log(f"kv6 rid={getattr(req,'rid','?')} no tail plan: ops={[(o[0][:3], o[2]-o[1], o[4]-o[3]) for o in ops][:8]} n_side={n_side} mintail={_mintail} old={len(old_ids)} new={len(new_ids)}")

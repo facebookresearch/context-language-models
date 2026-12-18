@@ -52,7 +52,8 @@ Standard serving matches only A and re-prefills B′ and C. When a new prompt ar
 diffs it against the session's previous prompt to find the spans that survived the edit, and
 relocates up to K of them, largest first (K=6 by default). For each relocated span such as C,
 it reuses the cached keys and values, re-rotates the keys' rotary position encodings to their
-new positions, and splices them in after B′. Only B′ and newly appended tokens are prefilled.
+new positions, and splices them in after B′. Only B′, the
+last few tokens of each span, and the newest message are prefilled.
 Relocated entries live in session-private cache slots, so the shared radix tree never holds a
 moved entry; if these slots cannot be allocated, the server falls back to standard
 re-prefilling.
