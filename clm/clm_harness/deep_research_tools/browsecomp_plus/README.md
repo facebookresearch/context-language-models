@@ -75,6 +75,9 @@ ones:
 | `API_BASE` | required | model server, ending in `/v1` |
 | `MODEL` | `openai/qwen36-27b` | litellm name of the served model |
 | `TOKENIZER` | `Qwen/Qwen3.6-27B` | counts the context budget |
+| `EXACT_BUDGET_COUNTING` | `0` | set to `1` to count budget tokens on the full prompt rendered via the model's Jinja chat template + tool schema (disables `tok_ratio` scaling) |
+| `CHAT_TEMPLATE` | empty | optional `.jinja` template path matching the server's `--chat-template` (implies `EXACT_BUDGET_COUNTING=1`) |
+| `PRESERVE_THINKING` | `0` | set to `1` to pass `chat_template_kwargs.preserve_thinking=True`, keeping earlier `<think>` blocks across `role="user"` budget nudges |
 | `DATA_DIR`, `QUESTIONS` | `./bcp_data`, `$DATA_DIR/questions.json` | output of `prepare_data.py` |
 | `QID_FILE` | all questions | run only these question ids |
 | `OUT` | `./runs/bcp_clm` | results, trajectories, logs |
@@ -86,6 +89,19 @@ ones:
 To spread the run over several GPUs, start one model server and one copy of `run_bcp.sh` per GPU,
 with the same `OUT` and `NUM_SHARDS` and a different shard range on each. For example, with a
 Slurm array of 8 tasks: `NUM_SHARDS=48 PROCS=6 FIRST_SHARD=$((SLURM_ARRAY_TASK_ID * 6))`.
+
+**Optional: exact rendered-prompt budget counting and `preserve_thinking`.** Both options are off by
+default so the released setup stays reproducible. Enabling `EXACT_BUDGET_COUNTING=1` and
+`PRESERVE_THINKING=1` keeps prior `<think>` blocks across `role="user"` budget nudges and aligns
+local budget counting with served `prompt_tokens`. `Qwen/Qwen3.6-27B`'s stock `chat_template.jinja`
+already supports `preserve_thinking` natively. For `Qwen/Qwen3.5-9B`, its stock template strips
+thinking on or before `ns.last_query_index`; copy `chat_template.jinja`, update that guard line to
+match Qwen3.6, and pass the patched file to both the server (`--chat-template`) and `CHAT_TEMPLATE`:
+
+```diff
+-        {%- if loop.index0 > ns.last_query_index %}
++        {%- if (preserve_thinking is defined and preserve_thinking is true) or (loop.index0 > ns.last_query_index) %}
+```
 
 **3. Serve the judge** (Qwen3.5-27B), once the run has finished:
 

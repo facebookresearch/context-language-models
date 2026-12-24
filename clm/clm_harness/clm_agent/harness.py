@@ -217,6 +217,7 @@ class ClmAgent(BaseAgent):
         # steps or LM calls left under lm_call_cap. False counts task steps only.
         finalize_on_lm_call_cap: bool | str = True,
         enable_thinking: bool = True,
+        preserve_thinking: bool | str = False,
         send_chat_template_kwargs: bool = True,
         emit_ctx_trajectory: bool = True,
         flops_model_key: str | None = None,
@@ -320,7 +321,14 @@ class ClmAgent(BaseAgent):
         self.n_lm_calls = 0
         self.hit_lm_call_cap = False
         self.enable_thinking = self._as_bool(enable_thinking)
+        self.preserve_thinking = self._as_bool(preserve_thinking)
         self.send_chat_template_kwargs = self._as_bool(send_chat_template_kwargs)
+        self.chat_template_kwargs: dict[str, Any] | None = None
+        if self.send_chat_template_kwargs:
+            self.chat_template_kwargs = {"enable_thinking": self.enable_thinking}
+            if self.preserve_thinking:
+                self.chat_template_kwargs["preserve_thinking"] = True
+        tk.set_chat_template_kwargs(self.chat_template_kwargs)
         self.emit_ctx_trajectory = self._as_bool(emit_ctx_trajectory)
         self.flops_model_key = flops_model_key
         self.flops_tokenizer = flops_tokenizer
@@ -707,6 +715,7 @@ class ClmAgent(BaseAgent):
                         "budget_finalized": self._budget.finalized,
                         # Hashes of the harness source, so runs can be matched to code.
                         "code_fingerprint": code_fingerprint(),
+                        **tk.exact_counting_metadata(),
                         **(self._subs.usage_report(usage_totals, self.cost, self.n_lm_calls,
                                                    n_bash) if self._subs is not None else {}),
                     },
@@ -808,10 +817,10 @@ class ClmAgent(BaseAgent):
                     model.startswith("anthropic/") and self.temperature is not None
                 ):
                     kwargs["top_p"] = self.top_p
-                if self.send_chat_template_kwargs:
-                    kwargs.setdefault("extra_body", {})["chat_template_kwargs"] = {
-                        "enable_thinking": self.enable_thinking
-                    }
+                if self.chat_template_kwargs is not None:
+                    kwargs.setdefault("extra_body", {})["chat_template_kwargs"] = dict(
+                        self.chat_template_kwargs
+                    )
                 return await asyncio.wait_for(
                     asyncio.to_thread(litellm.completion, **kwargs),
                     timeout=_LLM_TIMEOUT_SECONDS + _LLM_OUTER_TIMEOUT_BUFFER,

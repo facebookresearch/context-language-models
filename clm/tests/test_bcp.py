@@ -15,6 +15,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import threading
 import unittest
@@ -157,6 +158,45 @@ class VerdictTests(unittest.TestCase):
         # untagged thinking: the last verdict line counts, not a phrase earlier in the text
         self.assertIs(pv("so it is correct: yes?\nwait\n    *   correct: no\n"), False)
         self.assertIsNone(pv("no verdict here"))
+
+
+class CliOptionsTests(unittest.TestCase):
+    def test_run_bcp_help_lists_opt_in_vars(self):
+        script = TOOLS_DIR / "browsecomp_plus" / "run_bcp.sh"
+        res = subprocess.run(
+            ["bash", str(script), "--help"], capture_output=True, text=True, check=True
+        )
+        for name in ("EXACT_BUDGET_COUNTING", "CHAT_TEMPLATE", "PRESERVE_THINKING"):
+            self.assertIn(name, res.stdout)
+
+    def test_cli_defaults_off_and_opt_in_flags(self):
+        base = [
+            "run_bcp_clm.py", "--endpoint", "http://127.0.0.1:8000/v1",
+            "--model", "openai/m", "--search-url", "http://127.0.0.1:8809",
+            "--questions", "q.json", "--out", "out",
+        ]
+        with mock.patch.object(run_bcp_clm, "amain", new_callable=mock.AsyncMock) as fake_amain:
+            with mock.patch.object(sys, "argv", base):
+                run_bcp_clm.main()
+            args = fake_amain.call_args[0][0]
+            self.assertFalse(args.exact_budget_counting)
+            self.assertEqual(args.budget_chat_template, "")
+            self.assertFalse(args.preserve_thinking)
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                base + [
+                    "--exact-budget-counting",
+                    "--budget-chat-template", "/tmp/t.jinja",
+                    "--preserve-thinking",
+                ],
+            ):
+                run_bcp_clm.main()
+            args = fake_amain.call_args[0][0]
+            self.assertTrue(args.exact_budget_counting)
+            self.assertEqual(args.budget_chat_template, "/tmp/t.jinja")
+            self.assertTrue(args.preserve_thinking)
 
 
 if __name__ == "__main__":
