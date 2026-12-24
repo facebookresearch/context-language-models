@@ -7,7 +7,7 @@ When an agent edits its context, the prompt changes in the middle, not only at t
 vLLM's prefix cache then re-prefills every token after the first change, including text
 that did not change. SCR finds the spans that survived the edit and copies their cached keys
 and values to the new positions. The keys are re-rotated to the new RoPE positions. Only the
-new or changed tokens are prefilled.
+new or changed tokens, the last few tokens of each span, and the newest message are prefilled.
 
 vLLM's source is not modified. SCR plugs in through two supported extension points:
 
@@ -63,6 +63,8 @@ version where the meaning carries over.
 | `KVREUSE_MAX_BLOCKS` | 6 | K, the maximum number of surviving spans relocated per request, longest first (minimum 1) |
 | `KVREUSE_V6_MIN_TAIL` | 64 | minimum span length (tokens) worth relocating |
 | `KVREUSE_V6_MIN_EXTEND` | 16 | number of tokens at the end of each span that are prefilled rather than relocated |
+| `KVREUSE_RECOMPUTE` | turn | what is prefilled after the last relocated span: `tail` (the `MIN_EXTEND` tokens), `turn` (also the whole newest message and the generation prompt), `suffix` (everything after the last edit) |
+| `KVREUSE_TURN_TOKEN` | `<\|im_start\|>` | token that opens a message, used by `KVREUSE_RECOMPUTE=turn` |
 | `KVREUSE_MAX_SESSIONS` | 16 | number of conversations tracked for prompt matching (LRU) |
 | `KVREUSE_SIDE_SESSIONS` | 12 | number of conversations whose previous-turn KV is held for relocation |
 | `KVREUSE_SIDE_TOKENS` | 30000 | conversations longer than this are not held |

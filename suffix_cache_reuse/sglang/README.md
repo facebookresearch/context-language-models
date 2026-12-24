@@ -24,6 +24,7 @@ new prompt        [ A ][ B'][ C1 ][ C2 ][ ... ][ D ]
 | session-private slots | keeps each conversation's previous-turn K/V in a separate GPU side buffer | `KVREUSE_SIDE_SESSIONS`, `KVREUSE_SIDE_TOKENS` |
 | diff and relocate | diffs the new prompt against the previous one and relocates the K longest surviving spans: copies their K/V into fresh KV-cache slots, re-rotates RoPE keys, and splices them into the request's prefix | `KVREUSE_MAX_BLOCKS` (K) |
 | span tail | prefills the last few tokens of each span instead of relocating them | `KVREUSE_V6_MIN_EXTEND` |
+| newest message | always prefills the newest message and the generation prompt, so the model reads the current question after every edit | `KVREUSE_RECOMPUTE=turn` |
 | linear attention | restores the recurrent state saved at the end of the previous prompt when splicing the first span | `KVREUSE_SSM_MODE=fork` |
 | fallback | serves the request with standard prefix caching when no plan applies or slots cannot be allocated; a request whose A came from the radix cache keeps its own recurrent state | — |
 
@@ -81,6 +82,8 @@ set in the environment takes precedence.
 | `KVREUSE_SPLICE_RETRY` | `8` | scheduling rounds a ready plan waits for SGLang's chunked-prefill slot |
 | `KVREUSE_SSM_MODE` | `fork` | recurrent-state handling for linear-attention layers (`fork`, `strict`, `none`) |
 | `KVREUSE_V6_MIN_EXTEND` | `16` | tokens at the end of each block that are prefilled rather than relocated |
+| `KVREUSE_RECOMPUTE` | `turn` | what is prefilled after the last relocated block: `tail` (the `MIN_EXTEND` tokens), `turn` (also the whole newest message and the generation prompt), `suffix` (everything after the last edit) |
+| `KVREUSE_TURN_TOKEN` | `<\|im_start\|>` | token that opens a message, used by `KVREUSE_RECOMPUTE=turn` |
 | `KVREUSE_SIDE_SESSIONS` | `12` | conversations held in the side buffer; set it to at least the number of concurrent conversations |
 | `KVREUSE_SIDE_TOKENS` | `30000` | tokens held per conversation |
 | `KVREUSE_MAX_SESSIONS` | `16` | conversations tracked for session matching (LRU) |
@@ -164,7 +167,9 @@ python analysis/scr_report.py server.log
 ```
 
 - `tests/unit_test.py` checks session matching by `cache_salt` and the recurrent state
-  chosen when a planned relocation falls back to normal prefill.
+  chosen when a planned relocation falls back to normal prefill. It also checks that
+  middle insertions, deletions and replacements, with or without an appended turn, get a
+  relocation plan, while unchanged prompts, appends and truncations pass through.
 - `tests/smoke.py` sends one three-turn conversation whose later turns delete sections
   from the middle of the first user message. With SCR on, the report shows relocated
   tokens on turns 2 and 3; with SCR off the same requests are served by the radix cache

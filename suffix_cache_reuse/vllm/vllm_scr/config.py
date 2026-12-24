@@ -16,6 +16,8 @@ DEFAULTS = {
     "KVREUSE_MAX_BLOCKS": "6",         # K: surviving spans relocated per request
     "KVREUSE_V6_MIN_EXTEND": "16",     # last tokens of each span prefilled, not relocated
     "KVREUSE_V6_MIN_TAIL": "64",       # minimum surviving-span length considered
+    "KVREUSE_RECOMPUTE": "turn",
+    "KVREUSE_TURN_TOKEN": "<|im_start|>",
     "KVREUSE_MAX_SESSIONS": "16",      # conversations tracked for matching (LRU)
     "KVREUSE_SIDE_SESSIONS": "12",     # conversations whose previous-turn KV is held
     "KVREUSE_SIDE_TOKENS": "30000",    # max committed tokens held per conversation
