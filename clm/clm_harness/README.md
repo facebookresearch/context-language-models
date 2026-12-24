@@ -134,11 +134,15 @@ Any OpenAI-compatible server works; tool calling must be enabled. For Qwen with 
 
 ```bash
 vllm serve Qwen/Qwen3.6-27B --served-model-name qwen36-27b --max-model-len 65536 \
-  --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3
+  --enable-auto-tool-choice --tool-call-parser qwen3_coder \
+  --language-model-only --enable-prefix-caching
 ```
 
-Pass the model as `openai/<served name>` (or `hosted_vllm/...`) with `api_base` set: earlier
-thinking is then also sent back as `reasoning`, the field vLLM 0.16 and later reads.
+No reasoning parser is set, so the model's thinking stays in the message content. Use this
+command for TBLite; for TerminalBench 2.1, add `--default-chat-template-kwargs
+'{"preserve_thinking": true}'`. Pass the model as `openai/<served name>` (or `hosted_vllm/...`)
+with `api_base` set. If you do add `--reasoning-parser`, earlier thinking is sent back as
+`reasoning`, the field vLLM 0.16 and later reads.
 
 The server's context window must hold `context_budget_tokens + max_tokens`. For API models,
 pass the litellm model name (e.g. `anthropic/...`) and leave `api_base` unset.
