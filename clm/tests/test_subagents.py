@@ -174,6 +174,27 @@ class LifecycleTests(PoolTestBase):
         self.assertFalse(spawned)
         self.assertEqual(note, "\n[sub-agents: 0/3 running, 1 launched (cap 10)]")
 
+    async def test_failed_slot_scan_does_not_cancel_workers(self) -> None:
+        self.use({"a": [{"command": "echo busy", "sleep": 0.5}, F.SUBMIT]})
+        self.write_slot(0, "long job [script:a]")
+        await self.pool.poll("")
+        w = self.worker("subctx_0_1")
+        orig_exec = self.sandbox.exec
+
+        async def fail_scan(command, **kwargs):
+            if command.startswith(f"ls -1 {CTX}"):
+                return await orig_exec("false", **kwargs)
+            return await orig_exec(command, **kwargs)
+
+        with mock.patch.object(self.sandbox, "exec", side_effect=fail_scan):
+            note, spawned = await self.pool.poll("true")
+        self.assertFalse(spawned)
+        self.assertNotIn("slot file deleted", note)
+        self.assertIs(self.pool._running[0], w)
+        self.assertTrue(self.sandbox.exists(slot(0)))
+        self.assertIn("finished (completed", await self.finish_all())
+        self.assertEqual(w.status, "completed")
+
     async def test_relaunch_same_slot(self) -> None:
         self.use({"a": [F.SUBMIT], "b": [F.SUBMIT]})
         self.write_slot(1, "first [script:a]")

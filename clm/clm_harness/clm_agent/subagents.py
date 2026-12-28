@@ -207,6 +207,9 @@ class SubagentPool:
         except Exception as exc:
             logger.warning("sub-agent slot scan failed: %s", exc)
             return None
+        if res.return_code != 0:
+            logger.warning("sub-agent slot scan failed: exit code %s", res.return_code)
+            return None
         names = (res.stdout or "").split()
         return {i for i in range(self.cfg.n_slots) if f"{SLOT_PREFIX}{i}.txt" in names}
 
