@@ -56,6 +56,7 @@ class ContextEnv:
         allow_edit_growth: bool = True,
         context_budget_tokens: int = 0,
         subagents: bool = False,
+        suppress_mirror_echo: bool = False,
     ) -> None:
         self.paths = paths
         self.budget = budget
@@ -67,6 +68,7 @@ class ContextEnv:
         self.allow_edit_growth = allow_edit_growth
         self.context_budget_tokens = int(context_budget_tokens or 0)
         self.subagents = bool(subagents)
+        self.suppress_mirror_echo = suppress_mirror_echo
         fd, tmp = tempfile.mkstemp(prefix="live_ctx_mirror_", suffix=".txt")
         os.close(fd)
         self.host_mirror = Path(tmp)
@@ -147,8 +149,10 @@ class ContextEnv:
         )
 
     # ------------------------------------------------------ observation text
-    def format_tool_result(self, result: Any) -> str:
+    def format_tool_result(self, result: Any, *, unchanged_mirror: str | None = None) -> str:
         output = result.stdout or ""
+        if unchanged_mirror and output == unchanged_mirror:
+            output = "[unchanged context mirror omitted]"
         if result.stderr:
             output += f"\n{result.stderr}" if output else result.stderr
         output = output.rstrip()
@@ -236,9 +240,15 @@ class ContextEnv:
                     f"`[[CTX_TURN 12 role=assistant]]` (turn index first, then role).]"
                 )
 
-        stdout_block = self.append_submit_warning(command, self.format_tool_result(result))
-        if self.subagents and "SUBCTX" in command:
-            stdout_block = self.format_tool_result(result)
+        # Only omit a complete, exact stdout echo of the pre-command mirror when
+        # it is still present in context. Do not guess after an edit or failed read.
+        unchanged_mirror = (
+            rendered if self.suppress_mirror_echo and read_back == rendered_for_comparison
+            else None
+        )
+        stdout_block = self.format_tool_result(result, unchanged_mirror=unchanged_mirror)
+        if not (self.subagents and "SUBCTX" in command):
+            stdout_block = self.append_submit_warning(command, stdout_block)
         readout = ""
         # Cap/readout see the assistant turn that the harness is about to append
         # (sync, then append msg, then count).

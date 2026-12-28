@@ -250,6 +250,7 @@ class ClmAgent(BaseAgent):
         subagent_max_steps: int = 40,
         subagent_lifetime_cap: int = 24,
         subagent_self_compact: bool | str = False,
+        suppress_mirror_echo: bool | str = False,
         **kwargs: Any,
     ) -> None:
         removed = sorted(k for k in kwargs if k in _REMOVED_KWARGS)
@@ -356,6 +357,7 @@ class ClmAgent(BaseAgent):
             allow_edit_growth=self.allow_edit_growth,
             context_budget_tokens=self.context_budget_tokens or 0,
             subagents=subagents,
+            suppress_mirror_echo=self._as_bool(suppress_mirror_echo),
         )
         self._subs = SubagentPool(self, SubagentConfig.from_kwargs(
             n_subagent_slots, subagent_max_steps, subagent_lifetime_cap,
