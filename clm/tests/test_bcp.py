@@ -11,16 +11,19 @@ From the repository root:
     PYTHONPATH=clm python -m unittest discover -s clm/tests -v
 """
 
+import asyncio
 import base64
 import hashlib
 import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import yaml
@@ -70,6 +73,68 @@ class DecryptTests(unittest.TestCase):
         key = (key * (len(data) // len(key) + 1))[: len(data)]
         cipher = base64.b64encode(bytes(a ^ b for a, b in zip(data, key))).decode()
         self.assertEqual(prepare_data.decrypt(cipher), plain)
+
+
+@unittest.skipUnless(HAS_REQUESTS, "bcp_retrieval needs requests")
+class ResumeTests(unittest.TestCase):
+    def test_rerun_skips_finished_questions_but_not_crashed_ones(self):
+        import bcp_retrieval
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for qid, status in (("1", "complete"), ("2", "error"), ("3", "context_overflow")):
+                run_bcp_clm.write_result({"query_id": qid, "status": status, "response": ""}, out)
+            (out / "results/strict/run_4.json").write_text('{"query_id": "4", "sta')  # killed
+            (out / "q.json").write_text(json.dumps([{"id": str(i)} for i in range(1, 6)]))
+            ran = []
+
+            async def run_question(q, **_):
+                ran.append(q["id"])
+                return {"query_id": q["id"], "status": "complete", "response": "r",
+                        "num_turns": 1, "final_answer": ""}
+
+            args = SimpleNamespace(out=tmp, work_root="", ctx_root="", shard=0, num_shards=1,
+                                   budget_tokenizer="", questions=str(out / "q.json"),
+                                   qid_file="", limit=0, search_url="", force=False)
+            with mock.patch.object(run_bcp_clm, "run_question", run_question), \
+                    mock.patch.object(run_bcp_clm, "relocate_mirror"), \
+                    mock.patch.object(bcp_retrieval, "BcpToolService"):
+                asyncio.run(run_bcp_clm.amain(args))
+                self.assertEqual(ran, ["2", "4", "5"])
+                asyncio.run(run_bcp_clm.amain(args))
+                self.assertEqual(ran, ["2", "4", "5"])
+            self.assertEqual(json.loads((out / "results/strict/run_2.json").read_text())["status"],
+                             "complete")
+
+    def test_rerun_starts_without_files_of_the_crashed_attempt(self):
+        found = []
+
+        class Agent:
+            lm_call_cap, n_lm_calls, hit_lm_call_cap = 224, 1, False
+
+            def __init__(self, logs_dir):
+                self.logs_dir = logs_dir
+
+            async def setup(self, _env):
+                pass
+
+            async def run(self, _brief, env, ctx):
+                found.extend([*env.workdir.iterdir(), *self.logs_dir.iterdir()])
+                ctx.n_input_tokens = ctx.n_output_tokens = 0
+
+        service = SimpleNamespace(reset=lambda: None, url="", retrieved=set(),
+                                  n_search=0, n_get_document=0)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                run_bcp_clm, "make_agent", lambda logs_dir, **_: Agent(logs_dir)):
+            for name in ("work/q1/work/answer.txt", "work/q1/work/notes.txt",
+                         "traj/1/context_snapshots/turn-0040.json"):
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / name).write_text("{}")
+            args = SimpleNamespace(out=tmp, model="openai/m", endpoint="", budget_tokenizer="")
+            asyncio.run(run_bcp_clm.run_question(
+                {"id": "1", "question": "q", "answer": "a"}, args=args, service=service,
+                work_root=Path(tmp) / "work"))
+        self.assertEqual(found, [])
 
 
 class _WordTokenizer:

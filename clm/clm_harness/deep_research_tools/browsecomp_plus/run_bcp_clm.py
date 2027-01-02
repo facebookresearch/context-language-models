@@ -47,6 +47,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -169,9 +170,10 @@ async def run_question(q: dict, *, args, service, work_root: Path) -> dict:
     t0 = time.time()
     service.reset()
     ep_root, work, answer_path = episode_paths(work_root, qid)
-    work.mkdir(parents=True, exist_ok=True)
-    Path(answer_path).unlink(missing_ok=True)
     logs_dir = Path(args.out) / "traj" / qid
+    for d in (ep_root, logs_dir):  # files and context snapshots of an unfinished attempt
+        shutil.rmtree(d, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
 
     env = LocalBashEnvironment(work, env=bash_env(ep_root, work, service.url),
@@ -254,6 +256,13 @@ def write_result(rec: dict, out: Path) -> None:
             json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def is_finished(out: Path, qid: str) -> bool:
+    """Whether a rerun skips the question: its result is on disk and the episode did not
+    crash (status "error", e.g. the model server went away)."""
+    rec = _read_json(out / "results" / "strict" / f"run_{qid}.json")
+    return rec is not None and rec.get("status") != "error"
+
+
 async def amain(args) -> None:
     from bcp_retrieval import BcpToolService
 
@@ -286,7 +295,7 @@ async def amain(args) -> None:
     service.serve()
     for i, q in enumerate(questions, 1):
         qid = str(q["id"])
-        if (out / "results" / "strict" / f"run_{qid}.json").exists() and not args.force:
+        if is_finished(out, qid) and not args.force:
             continue
         rec = await run_question(q, args=args, service=service, work_root=work_root)
         write_result(rec, out)

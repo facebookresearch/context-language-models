@@ -67,8 +67,9 @@ API_BASE=http://127.0.0.1:30000/v1 DATA_DIR=bcp_data OUT=runs/bcp_clm NUM_SHARDS
 ```
 
 Each runner process works on one question at a time. Finished questions are skipped, so
-rerunning the same command resumes a run. `run_bcp.sh --help` lists all variables; the main
-ones:
+rerunning the same command resumes a run; questions whose episode crashed (status `error`, for
+example because the model server went away) are run again. `run_bcp.sh --help` lists all
+variables; the main ones:
 
 | variable | default | |
 |---|---|---|
