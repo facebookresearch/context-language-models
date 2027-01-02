@@ -262,6 +262,24 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.apply(messages, edit),
                          parse_back(edit(render_editable(messages)), self.prefix))
 
+    def test_untouched_messages_keep_their_line_endings(self):
+        self.result["content"] = "name,qty\r\nbook,1\r\n 50%\r100%\ndone"
+        self.call["content"] = "Running\r\ncommand"
+        printed = {"role": "user", "content": render_editable(self.messages)}
+
+        def edit(s):
+            return s.replace("Later note", "Later")
+
+        def text_mode(s):
+            return edit(s).replace("\r\n", "\n").replace("\r", "\n")
+
+        for messages in (self.messages, self.messages + [printed]):
+            messages = messages + [{"role": "assistant", "content": "Later note"}]
+            expected = deepcopy(messages)
+            expected[-1]["content"] = "Later"
+            self.assertEqual(self.apply(messages, edit), expected)
+            self.assertEqual(self.apply(messages, text_mode), expected)
+
     def test_freeform_and_empty_rewrites_remain_supported(self):
         self.assertEqual(self.apply(self.messages, lambda s: "summary"),
                          self.prefix + [{"role": "user", "content": "summary"}])

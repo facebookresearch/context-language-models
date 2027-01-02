@@ -141,14 +141,22 @@ def parse_back(edited: Any, protected: list[dict[str, Any]]) -> list[dict[str, A
     return _normalize(msgs, protect=len(protected))
 
 
+def _lf(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def reconcile_editable(
     edited: str, original: list[dict[str, Any]], protect: int = 2,
 ) -> list[dict[str, Any]]:
     """Map an edited mirror back onto the messages that rendered it. Unchanged turns
     keep all their fields; an edited turn keeps its fields only if it is plain text,
     otherwise it becomes a text turn, as do the other members of a tool exchange the
-    edit broke. A duplicated header raises ``ValueError``."""
-    literal = any(_HEADER_RE.search(rendered_text(m)) for m in original[protect:])
+    edit broke. A duplicated header raises ``ValueError``.
+
+    Turns are compared with their line endings normalized: an edit that opens the mirror
+    in text mode, and the read-back itself, turn every CRLF or CR in the file into LF."""
+    edited = _lf(edited)
+    literal = any(_HEADER_RE.search(_lf(rendered_text(m))) for m in original[protect:])
     matches: list[re.Match[str]] = []
     skip_to = 0
     for match in _HEADER_RE.finditer(edited):
@@ -159,7 +167,7 @@ def reconcile_editable(
         # while it is unchanged.
         index = protect + int(match.group(1)) - 1
         if literal and protect <= index < len(original):
-            text = rendered_text(original[index]).strip()
+            text = _lf(rendered_text(original[index])).strip()
             rest = edited[match.end():].lstrip()
             tail = rest[len(text):].lstrip()
             if rest.startswith(text) and (not tail or _HEADER_RE.match(tail)):
@@ -184,7 +192,7 @@ def reconcile_editable(
         index = protect + number - 1
         old = original[index] if protect <= index < len(original) else None
         same_role = old is not None and role == old.get("role", "user")
-        if same_role and body == rendered_text(old).strip():
+        if same_role and body == _lf(rendered_text(old)).strip():
             message = deepcopy(old)
         elif not body:
             continue
